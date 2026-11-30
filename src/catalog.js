@@ -18,7 +18,8 @@ async function openDatabase(){
 async function read(store,key){const db=await openDatabase();return new Promise((resolve,reject)=>{const tx=db.transaction(store);const r=key===undefined?tx.objectStore(store).getAll():tx.objectStore(store).get(key);tx.oncomplete=()=>resolve(r.result);tx.onabort=()=>reject(new Error('Could not read local podcast catalog.'));});}
 async function change(store,key,mutator){const db=await openDatabase();return new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite'),s=tx.objectStore(store);let result,failure;const r=s.get(key);r.onsuccess=()=>{try{result=mutator(r.result);if(result?.then)throw new Error('Catalog mutators must be synchronous.');if(result===undefined)s.delete(key);else if(store==='state')s.put(result,key);else s.put(result);}catch(e){failure=e;tx.abort();}};tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(failure||new Error('Podcast catalog write failed. Check storage quota.'));tx.onerror=()=>{};});}
 const boundedString=(v,max=10000)=>typeof v==='string'?v.slice(0,max):'';
-function subscriptionRow(input){
+export function normalizeSubscription(input){
+ if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Invalid subscription record.');
  const out={};for(const k of ['downloadInclude','downloadExclude'])if(k in input)out[k]=boundedString(input[k],2000);
  if(['inbox','queue','nothing'].includes(input.newEpisodeAction))out.newEpisodeAction=input.newEpisodeAction;
  for(const k of ['id','url','title','titleOverride','description','author','image','link','language'])if(k in input)out[k]=boundedString(input[k],k==='description'?100000:10000);
@@ -30,10 +31,11 @@ function subscriptionRow(input){
  if('tags' in input)out.tags=[...new Set((Array.isArray(input.tags)?input.tags:[]).filter(x=>typeof x==='string').map(x=>x.slice(0,100)))].slice(0,100);
  for(const k of ['explicit','autoDownload','autoDelete','keepUpdated','includeInQueue'])if(k in input)out[k]=!!input[k];
  for(const [k,min,max] of [['speed',0.25,4],['skipIntro',0,86400],['skipOutro',0,86400],['createdAt',0,1e15],['updatedAt',0,1e15],['lastRefresh',0,1e15],['episodeCount',0,20000]])if(Number.isFinite(input[k]))out[k]=Math.max(min,Math.min(max,input[k]));
+ if(!out.id)throw new Error('Missing subscription identifier.');
  return out;
 }
 export async function listSubscriptions(){return (await read('subscriptions')).sort((a,b)=>(a.titleOverride||a.title||'').localeCompare(b.titleOverride||b.title||''));}
-export async function saveSubscription(feed){const patch=subscriptionRow(feed||{});if(!patch.id)throw new Error('Missing subscription identifier.');return change('subscriptions',patch.id,current=>({...current,...patch,url:patch.url||current?.url||patch.id,createdAt:current?.createdAt||patch.createdAt||Date.now()}));}
+export async function saveSubscription(feed){const patch=normalizeSubscription(feed||{});return change('subscriptions',patch.id,current=>({...current,...patch,url:patch.url||current?.url||patch.id,createdAt:current?.createdAt||patch.createdAt||Date.now()}));}
 export async function deleteSubscription(id){return feedLock(id,()=>invalidateSubscription(id));}
 const defaultState=()=>({queue:[],settings:{},stats:{},downloadLog:[]});
 const SETTINGS_NUMBERS={skipBack:[0,3600],skipForward:[0,3600],defaultSpeed:[0.25,4],autoDownloadLimit:[0,100],refreshMinutes:[0,10080],maxDownloadMB:[1,512]};

@@ -1,6 +1,7 @@
 import {zipSync,unzipSync,strToU8,strFromU8} from 'fflate';
 import {authenticatedFetch} from './connections.js';
 import {getEpisode,saveEpisode,episodeMetadataFields} from './storage.js';
+import {normalizeSubscription} from './catalog.js';
 import {normalizeDocument,parseTranscript} from './core.js';
 export function safePodcastURL(value){
   const u=new URL(value);
@@ -64,7 +65,7 @@ export async function parseBackup(file){
     if(ep.audioPath){if(!/^audio\/\d+\.bin$/.test(ep.audioPath)||!files[ep.audioPath])throw new Error('Missing backup audio.');result.audio=new Blob([files[ep.audioPath]],{type:ep.audioMime||'application/octet-stream'});}
     return result;
   });
-  const subscriptions=data.subscriptions.map(s=>{safePodcastURL(s.url);return pick(s,subscriptionFields);});
+  const subscriptions=data.subscriptions.map(s=>{safePodcastURL(s.url);return normalizeSubscription(pick(s,subscriptionFields));});
   const state=cleanState(data.state);
   // Backup contents are data, not authority to contact a proxy or enable automation.
   delete state.settings.proxy;state.settings.allowProxy=false;state.settings.autoDownload=false;state.settings.refreshMinutes=0;

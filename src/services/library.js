@@ -170,13 +170,29 @@ export async function importFeedFile(file, url) {
 export async function backupBlob(includeAudio) {
   return createBackup({episodes: await listEpisodes(), subscriptions: await catalog.listSubscriptions(), state: await catalog.getAppState()}, includeAudio);
 }
+function automationLock(fn) {
+  if(!globalThis.navigator?.locks)throw new Error('Safe restore and automation require browser Web Locks support.');
+  return navigator.locks.request('podlingua-network-automation',fn);
+}
 export async function restoreBackup(file) {
   const data = await parseBackup(file);
-  for (const feed of data.subscriptions) await catalog.saveSubscription(feed);
-  for (const episode of data.episodes) { const existing = await getEpisode(episode.id); await saveEpisode({...existing, ...episode, revision: existing?.revision}); }
-  await catalog.setAppState(data.state);
+  return automationLock(async()=>{
+  // Imported records are data, never authority to use prior network settings.
+  // If disabling fails, no imported record has been written. Never restore the
+  // old authority after a later partial-write failure.
+  await catalog.mutateAppState(state => {
+    const settings = {...state.settings,autoDownload:false,refreshMinutes:0,allowProxy:false};
+    delete settings.proxy;
+    return {...state,settings};
+  });
   await reload();
-  return data;
+  try {
+    for (const feed of data.subscriptions) await catalog.saveSubscription(feed);
+    for (const episode of data.episodes) { const existing = await getEpisode(episode.id); await saveEpisode({...existing, ...episode, revision: existing?.revision}); }
+    await catalog.setAppState(data.state);
+    return data;
+  } finally { await reload(); }
+  });
 }
 
 export async function clearHistory() { await wipeHistory(bridge); await reload(); }
@@ -187,10 +203,15 @@ export function startAutomation(onError) {
   let busy = false;
   setInterval(async () => {
     if (busy || document.hidden) return;
-    const prefs = settings();
-    if (!(prefs.refreshMinutes > 0) && !prefs.autoDownload) return;
     busy = true;
     try {
+      await automationLock(async()=>{
+      // Re-read persisted authority after acquiring the origin-wide restore
+      // lock. Another tab may have disabled it while this tick was waiting.
+      if(document.hidden)return;
+      await reload();
+      const prefs=settings();
+      if (!(prefs.refreshMinutes > 0) && !prefs.autoDownload) return;
       if (prefs.refreshMinutes > 0) for (const feed of store.feeds) if (feed.keepUpdated !== false && Date.now() - (feed.lastRefresh || 0) > prefs.refreshMinutes * 60000) await catalog.refreshSubscription(feed.id, net());
       if (prefs.autoDownload) {
         await reload();
@@ -201,6 +222,7 @@ export function startAutomation(onError) {
         for (const e of picks) await download(e.id).catch(() => {});
       }
       await reload();
+      });
     } catch (error) { onError(error); } finally { busy = false; }
   }, 60000);
 }
