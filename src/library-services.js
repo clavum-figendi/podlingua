@@ -3,6 +3,7 @@ import {authenticatedFetch} from './connections.js';
 import {getEpisode,saveEpisode,episodeMetadataFields} from './storage.js';
 import {normalizeSubscription} from './catalog.js';
 import {normalizeDocument,parseTranscript} from './core.js';
+import {fetchRelayAudio,supportsAudioRelay} from './audio-relay-client.js';
 export function safePodcastURL(value){
   const u=new URL(value);
   if(u.username||u.password||u.hash || (u.protocol!=='https:' && !(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))throw new Error('Use a secure HTTPS podcast URL without embedded credentials or a fragment.');
@@ -86,9 +87,8 @@ export async function downloadEpisode(id,{signal,onProgress}={}){
     try{audio=await fetchMedia(before.audioUrl,{signal,onProgress,maxMB,proxy:state.settings?.proxy,allowProxy:state.settings?.allowProxy});}
     catch(error){
       // The publisher blocks browser copies: with the user's standing relay permission, fetch it through the relay instead of asking.
-      const relay=await import('./audio-relay-client.js');
-      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||!relay.supportsAudioRelay(before.audioUrl))throw error;
-      audio=await relay.fetchRelayAudio(before.audioUrl,{consent:true,signal,onProgress,maxMB});
+      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||!supportsAudioRelay(before.audioUrl))throw error;
+      audio=await fetchRelayAudio(before.audioUrl,{consent:true,signal,onProgress,maxMB});
     }
     const after=await getEpisode(id);if(!after||after.audioUrl!==before.audioUrl)throw new Error('Episode was deleted or its media URL changed during download.');
     const saved=await saveEpisode({...after,audio,downloadedAt:Date.now()});

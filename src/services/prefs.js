@@ -74,8 +74,18 @@ export function setProvider(kind, id) {
   savePrefs({[`${kind}Presets`]: snapshots, [kind]: selected});
 }
 const KEYS = 'podlingua-keys-v1';
+/**
+ * GitHub Pages serves every project of an account from one origin (name.github.io), and browser storage
+ * is per origin: any other app published there can read it. Keys are therefore never remembered on such
+ * an address; on its own domain the app offers "Remember on this device" again.
+ */
+export const isSharedOrigin = hostname => /\.github\.io$/i.test(String(hostname || ''));
+export const keysRememberable = !isSharedOrigin(globalThis.location?.hostname);
 const remembered = (() => { try { const v = JSON.parse(localStorage.getItem(KEYS) || '{}'); return {asr: {...v.asr}, translation: {...v.translation}}; } catch { return {asr: {}, translation: {}}; } })();
 for (const kind of ['asr', 'translation']) for (const [scope, key] of Object.entries(remembered[kind])) if (typeof key === 'string') secrets[kind].set(scope, key);
+/** True once when keys saved earlier on a shared address were removed from storage (they stay usable until reload). */
+export const rememberedKeysRemoved = !keysRememberable && Object.keys(remembered.asr).length + Object.keys(remembered.translation).length > 0;
+if (!keysRememberable) { remembered.asr = {}; remembered.translation = {}; try { localStorage.removeItem(KEYS); } catch { /* Nothing stored or storage unavailable. */ } }
 const storeKeys = () => { try { localStorage.setItem(KEYS, JSON.stringify(remembered)); } catch { /* Storage unavailable: keys stay session-only. */ } };
 export const getKey = (kind, config) => secrets[kind].get(secretScope(kind, config)) || '';
 export const keyRemembered = kind => Object.hasOwn(remembered[kind], secretScope(kind));
@@ -87,6 +97,7 @@ export const setKey = (kind, value) => {
 };
 /** Opt-in persistence for the current service's key (plain browser storage for this site, never in backups or exports). */
 export function rememberKey(kind, on) {
+  if (on && !keysRememberable) return;
   const scope = secretScope(kind), key = getKey(kind);
   if (on && key) remembered[kind][scope] = key; else delete remembered[kind][scope];
   storeKeys();

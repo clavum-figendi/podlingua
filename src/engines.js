@@ -568,7 +568,7 @@ function prepareAudio(channels,sampleRate,signal){
     const abort=()=>finish(signal.reason);
     signal.addEventListener('abort',abort,{once:true});
     worker.onmessage=({data})=>finish(data.error?new Error(data.error):null,data.pcm);
-    worker.onerror=()=>finish(new Error('Audio preparation worker failed. Try a smaller file.'));
+    worker.onerror=()=>{globalThis.dispatchEvent?.(new Event('podlingua:asset-error'));finish(new Error('Audio preparation worker failed. Try a smaller file, or reload if Podlingua was just updated.'));};
     worker.postMessage({channels,sampleRate},channels.map(ch=>ch.buffer));
   });
 }
@@ -592,7 +592,7 @@ function localRunner(signal,onProgress=()=>{}) {
     const p=pending;pending=undefined;
     if(data.error)p.reject(new Error(data.error));else p.resolve(data.result);
   };
-  worker.onerror=()=>rejectPending(new Error('Local model worker failed. Check available memory, model downloads and browser support.'));
+  worker.onerror=()=>{globalThis.dispatchEvent?.(new Event('podlingua:asset-error'));rejectPending(new Error('Local model worker failed. Check available memory, model downloads and browser support. If Podlingua was just updated, reload the page.'));};
   return {
     run(job){signal.throwIfAborted();if(pending)throw new Error('Local inference is already running.');return new Promise((resolve,reject)=>{pending={id:++serial,resolve,reject};const payload=workerPayload(job);worker.postMessage({id:serial,job:payload.job},payload.transfer);});},
     close(){signal.removeEventListener('abort',abort);worker.terminate();rejectPending(new DOMException('Local worker closed','AbortError'));},

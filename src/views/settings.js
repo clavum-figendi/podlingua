@@ -3,7 +3,7 @@ import {icon} from '../ui/icons.js';
 import {segmented, toggle, iconBtn, ring} from '../ui/parts.js';
 import {toast, ask} from '../ui/feedback.js';
 import {store, reload} from '../services/store.js';
-import {prefs, savePrefs, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, LOCAL_MODELS, AUTO_MODEL} from '../services/prefs.js';
+import {prefs, savePrefs, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, LOCAL_MODELS, AUTO_MODEL} from '../services/prefs.js';
 import {BUILTIN_MODEL} from '../engines.js';
 import * as library from '../services/library.js';
 import {offline, enable as enableOffline, install} from '../services/offline.js';
@@ -14,6 +14,7 @@ import {providerInfo, getProviderInfo, PROVIDERS_VERIFIED_AT} from '../provider-
 import {QUEUE_SORTS, ENQUEUE_POSITIONS, saveQueuePreferences} from '../parity.js';
 import {languageSelect} from './sheets.js';
 import {providerModelControls} from './provider-controls.js';
+import {noteBackup} from '../services/durability.js';
 
 /** Podcast Index credentials live only in this page's memory. */
 export const indexKeys = {apiKey: '', apiSecret: ''};
@@ -46,7 +47,8 @@ function engine(kind) {
       : html`${kind === 'translation' ? providerModelControls(kind, {limits: true}) : field('Model', html`<input value="${prefs[kind].model}" data-change="set-engine" data-kind="${kind}" data-key="model" spellcheck="false">`)}
         ${field('Endpoint', html`<input type="url" value="${prefs[kind].endpoint}" data-change="set-engine" data-kind="${kind}" data-key="endpoint" spellcheck="false">`)}
         ${p.id === 'puter' ? html`<p class="hint">No key: Puter asks you to sign in when you start.</p>` : field('API key', html`<input type="password" autocomplete="off" value="${getKey(kind)}" data-input="set-key" data-kind="${kind}">`, keyRemembered(kind) ? 'Remembered in this browser for this service. Never included in backups or exports.' : 'Kept in memory until you reload. Never exported.')}
-        ${getKey(kind) ? html`<label class="check"><input type="checkbox" data-change="set-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember on this device<small class="muted"> Stored unencrypted in this site's browser storage; use a restricted, revocable key.</small></label>` : ''}
+        ${getKey(kind) && !keysRememberable ? html`<p class="fineprint">Keys can’t be remembered at this address: other apps published on the same github.io site could read them.</p>` : ''}
+        ${getKey(kind) && keysRememberable ? html`<label class="check"><input type="checkbox" data-change="set-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember on this device<small class="muted"> Stored unencrypted in this site's browser storage; use a restricted, revocable key.</small></label>` : ''}
         ${p.id === 'microsoft' ? field('Region', html`<input value="${prefs[kind].region}" data-change="set-engine" data-kind="${kind}" data-key="region">`) : ''}`}
     ${kind === 'asr' ? toggle('set-diarization', prefs.diarization && !!info?.diarization, 'Label speakers', info?.diarization ? 'On by default. Separates voices, not identities. Provider add-on charges may apply.' : 'Not available with this service.') : ''}
     ${info ? html`<details class="fine"><summary>Privacy & limits</summary><p>${info.privacy}</p><p>${info.limitations}</p>${info.sources.map(src => html`<a href="${src.url}" target="_blank" rel="noopener noreferrer">${src.title}</a>`)}</details>` : ''}`;
@@ -102,7 +104,7 @@ function render() {
       <div class="set-row">${icon('offline')}<span class="grow">Work offline<small>${offline.ready ? 'App saved on this device' : offline.message || 'Keeps the app usable without a connection'}</small></span>
         ${offline.busy ? ring(null) : html`<button type="button" class="btn small ${offline.ready ? 'ghost' : ''}" data-act="offline-enable">${offline.ready ? 'Repair' : 'Enable'}</button>`}</div>
       ${offline.installable ? html`<div class="set-row">${icon('install')}<span class="grow">Install app</span><button type="button" class="btn small" data-act="app-install">Install</button></div>` : ''}
-      <div class="set-row">${icon('storage')}<span class="grow">Storage<small>${ui.storage ? `${bytes(ui.storage.usage)} of ${bytes(ui.storage.quota)}${ui.storage.persisted ? ' · protected' : ''}` : 'Unknown'}</small><span class="meter"><i style="width:${(used * 100).toFixed(1)}%"></i></span></span></div>
+      <div class="set-row">${icon('storage')}<span class="grow">Storage<small>${ui.storage ? `${bytes(ui.storage.usage)} of ${bytes(ui.storage.quota)}${ui.storage.persisted ? ' · protected' : ' · may be cleared by the browser: back up or install'}` : 'Unknown'}</small><span class="meter"><i style="width:${(used * 100).toFixed(1)}%"></i></span></span></div>
       <div class="set-row">${icon('archive')}<span class="grow">Backup<small>Shows, episodes, progress and transcripts</small></span>
         <label class="check small"><input type="checkbox" data-change="backup-audio" ${ui.backupAudio ? 'checked' : ''}>Include audio</label>
         ${iconBtn('download', 'Export backup', 'backup-export')}${iconBtn('upload', 'Restore backup', 'backup-restore')}</div>
@@ -206,7 +208,7 @@ on('input', {
 on('click', {
   'offline-enable': async () => { await enableOffline(); toast('Podlingua now works offline'); },
   'app-install': () => install(),
-  'backup-export': async () => { toast('Preparing backup…'); downloadBlob(await library.backupBlob(ui.backupAudio), `podlingua-backup-${new Date().toISOString().slice(0, 10)}.zip`); },
+  'backup-export': async () => { toast('Preparing backup…'); downloadBlob(await library.backupBlob(ui.backupAudio), `podlingua-backup-${new Date().toISOString().slice(0, 10)}.zip`); noteBackup(); },
   'backup-restore': async () => {
     const [file] = await pickFiles({accept: '.zip,.json,application/zip,application/json'});
     if (!file || !await ask('Restore this backup?', {detail: 'Matching items are updated; others are kept. Automatic downloads and proxy access are switched off.', confirm: 'Restore'})) return;

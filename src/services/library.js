@@ -1,5 +1,6 @@
 import {getEpisode, saveEpisode, deleteEpisode, listEpisodes} from '../storage.js';
 import * as catalog from '../catalog.js';
+import {ensurePersistent} from './durability.js';
 import {fetchFeed, fetchResource, parseFeed, parseOPML, exportOPML, parseChapters, safeUrl} from '../podcasts.js';
 import {discoverWebsite} from '../discovery-extra.js';
 import {parseTranscript} from '../core.js';
@@ -51,6 +52,7 @@ export async function saveSettings(patchValues) {
 export async function importAudio(files, onProgress) {
   const result = await importLocalFiles(files, bridge, {onProgress});
   await reload();
+  ensurePersistent();
   return result;
 }
 
@@ -129,7 +131,7 @@ export async function addByAddress(input) {
   }
 }
 
-export async function subscribe(url) { const feed = await catalog.subscribe(url, net()); await reload(); return feed; }
+export async function subscribe(url) { const feed = await catalog.subscribe(url, net()); await reload(); ensurePersistent(); return feed; }
 export const previewFeed = url => fetchFeed(url, net());
 export async function keepEpisode(episode) {
   const existing = await getEpisode(episode.id);

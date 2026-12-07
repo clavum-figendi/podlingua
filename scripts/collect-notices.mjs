@@ -3,14 +3,21 @@ import {join} from 'node:path';
 const lock = JSON.parse(await readFile('package-lock.json','utf8'));
 const rows = [];
 let output = 'PODLINGUA — THIRD-PARTY NOTICES\n\nGenerated from package-lock.json and installed distribution license files.\nIncludes runtime AND development/build/test dependencies; not every entry ships in the browser.\nRuntime model and external ONNX Runtime notices are in credits/ separately.\n\n';
-for (const [path, entry] of Object.entries(lock.packages)) {
+// Optional packages are platform-specific builds (sharp, rolldown, emnapi…) and install differently on
+// every machine. List them from the lockfile alone so the generated files, and therefore the hashed
+// Pages build, are identical wherever `npm ci && npm run build` runs.
+for (const [path, entry] of Object.entries(lock.packages).sort(([a], [b]) => a.localeCompare(b))) {
   if (!path.startsWith('node_modules/')) continue;
-  let manifest;
-  try { manifest = JSON.parse(await readFile(join(path,'package.json'),'utf8')); }
-  catch (error) { if (error.code === 'ENOENT' && entry.optional) continue; throw error; }
+  if (entry.optional) {
+    const name = path.slice(path.lastIndexOf('node_modules/') + 13);
+    rows.push({name,version:entry.version,license:entry.license ?? 'See upstream',dev:Boolean(entry.dev),optional:true});
+    output += `\n${'='.repeat(72)}\n${name} ${entry.version}\nLicense: ${JSON.stringify(entry.license ?? 'See upstream')}\nUsage: optional platform-specific build (${entry.dev ? 'development/build/test' : 'runtime or transitive'}); license text in the upstream package\n`;
+    continue;
+  }
+  const manifest = JSON.parse(await readFile(join(path,'package.json'),'utf8'));
   rows.push({name:manifest.name,version:manifest.version,license:manifest.license ?? entry.license ?? 'See upstream',dev:Boolean(entry.dev),repository:manifest.repository});
   output += `\n${'='.repeat(72)}\n${manifest.name} ${manifest.version}\nLicense: ${JSON.stringify(manifest.license ?? entry.license ?? 'See upstream')}\nUsage: ${entry.dev ? 'development/build/test' : 'runtime or transitive dependency'}\nRepository: ${JSON.stringify(manifest.repository ?? '')}\n`;
-  for (const filename of (await readdir(path)).filter(n=>/^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)(?:$|[. -])/i.test(n))) {
+  for (const filename of (await readdir(path)).sort().filter(n=>/^(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)(?:$|[. -])/i.test(n))) {
     try { output += `\n--- ${filename} ---\n${await readFile(join(path,filename),'utf8')}\n`; } catch { }
   }
 }

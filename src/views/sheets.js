@@ -5,7 +5,7 @@ import {openSheet, refreshSheet, closeSheet, toast, ask} from '../ui/feedback.js
 import {store, feedOf, coverOf, showTitle, inQueue} from '../services/store.js';
 import * as library from '../services/library.js';
 import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel, resumable} from '../services/jobs.js';
-import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
+import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
 import {startOpenRouterSignIn} from '../services/openrouter-auth.js';
 import {loadPuter, signInPuter, puterSignedIn} from '../puter-client.js';
 import {prewarmBuiltinTranslator, unknownLanguage, textDetectionAvailable} from '../browser-ai.js';
@@ -121,10 +121,10 @@ function engineChoice(kind) {
     <select data-change="flow-provider" data-kind="${kind}" aria-label="Online service">${hosted.map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>
     ${p.id === 'puter' ? '' : html`<input type="password" autocomplete="off" placeholder="${keyRemembered(kind) ? 'API key (remembered)' : 'API key (kept until reload)'}" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">`}
   </div>
-  ${p.id === 'puter' ? puterSignedIn() ? html`<p class="hint">${icon('check')}Signed in with Puter. Usage counts against your Puter allowance.</p>` : html`<button type="button" class="btn wide" data-act="puter-signin">${icon('key')}Sign in with Puter</button><p class="fineprint">No API key: Puter accounts include a free allowance, then use your own Puter credits. Loads Puter’s script on this page.</p>` : ''}
+  ${p.id === 'puter' ? puterSignedIn() ? html`<p class="hint">${icon('check')}Signed in with Puter. Usage counts against your Puter allowance.</p>` : html`<button type="button" class="btn wide" data-act="puter-signin">${icon('key')}Sign in with Puter</button><p class="fineprint">No API key: Puter accounts include a free allowance, then use your own Puter credits. Loads Puter’s script on this page; while Puter is selected it can read this site’s data.</p>` : ''}
   ${p.id === 'openrouter' && !getKey(kind) ? html`<button type="button" class="btn wide" data-act="openrouter-signin">${icon('key')}Sign in with OpenRouter</button><p class="fineprint">Creates a key on your own OpenRouter account. Models ending in “:free” cost nothing (about 50 requests a day; one episode needs roughly 5–15).</p>` : ''}
   ${keyMissing && p.id !== 'openrouter' ? html`<p class="hint">${icon('key')}Add a key, or open Settings › Advanced for endpoints.</p>` : ''}
-  ${getKey(kind) && !keyless ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
+  ${getKey(kind) && !keyless && keysRememberable ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
   ${kind === 'translation' ? providerModelControls(kind) : ''}`}`;
 }
 function renderProcess() {
@@ -155,7 +155,7 @@ function renderProcess() {
     <div class="mini-ep">${cover(coverOf(e), showTitle(e) || e.title, 'sm')}<span><strong>${e.title}</strong><small>${showTitle(e)}</small></span></div>
     <div class="lang-pair">
       <label class="lang">${icon('wave')}<span class="sr">Spoken language</span>${languageSelect('flow-source', flow.source, true, 'Spoken language')}</label>
-      ${flow.kind === 'asr' ? html`<button type="button" class="pair-link ${flow.translate ? 'on' : ''}" data-act="flow-translate" aria-pressed="${flow.translate}" title="${flow.translate ? 'Also translate' : 'Transcript only'}">${icon('right')}</button>` : html`<span class="pair-link on">${icon('right')}</span>`}
+      ${flow.kind === 'asr' ? html`<button type="button" class="pair-link ${flow.translate ? 'on' : ''}" data-act="flow-translate" aria-pressed="${String(Boolean(flow.translate))}" title="${flow.translate ? 'Also translate' : 'Transcript only'}">${icon('right')}</button>` : html`<span class="pair-link on">${icon('right')}</span>`}
       <label class="lang ${doTranslate ? '' : 'off'}">${icon('translate')}<span class="sr">Translate into</span>${languageSelect('flow-target', flow.target, false, 'Translate into')}</label>
     </div>
     ${sourceMissing ? html`<p class="hint warn">${icon('info')}Pick the spoken language for on-device translation.</p>` : ''}

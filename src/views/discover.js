@@ -65,7 +65,7 @@ function render() {
       ${loading ? html`<button type="button" class="icon-btn" data-act="discover-cancel" aria-label="Cancel">${icon('close')}</button>` : html`<button class="btn primary small" aria-label="${library.isUrlInput(state.q) ? 'Add' : 'Search'}">${library.isUrlInput(state.q) ? icon('plus') : icon('search')}</button>`}
     </form>
     <div class="chips" role="radiogroup" aria-label="Directory">
-      ${DIRECTORIES.map(([id, label]) => html`<button type="button" role="radio" class="chip ${state.directory === id ? 'on' : ''}" aria-checked="${state.directory === id}" data-act="discover-dir" data-id="${id}">${id === 'podcastindex' && !indexReady ? icon('key') : ''}${label}</button>`)}
+      ${DIRECTORIES.map(([id, label]) => html`<button type="button" role="radio" class="chip ${state.directory === id ? 'on' : ''}" aria-checked="${String(state.directory === id)}" data-act="discover-dir" data-id="${id}">${id === 'podcastindex' && !indexReady ? icon('key') : ''}${label}</button>`)}
     </div>
     ${loading ? html`<div class="loading" aria-busy="true" aria-label="Searching"></div>` : ''}
     ${state.status === 'error' ? html`<div class="callout error">${icon('alert')}<span>${state.message}</span>${relayOffer(state.code)}<button type="button" class="btn small" data-act="discover-retry">${icon('refresh')}Retry</button></div>` : state.message ? empty('search', state.message) : ''}

@@ -1,5 +1,14 @@
 # Verification record
 
+## Seamless transcription/translation, relay cf-2/cf-3 and review fixes (2026-12-07)
+
+- **Verified against real services:** the cf-3 relay (`GET /health` reports `cf-3` with `/fetch` and `/text`), deployed from the Podlingua Cloudflare account.
+- **Verified only against transport fixtures or mocked SDKs so far:** Whisper language identification ("Detect"), WebGPU Whisper with WebAssembly fallback, Chrome's built-in Translator/LanguageDetector, Puter sign-in/transcription/translation, and the OpenRouter OAuth PKCE exchange. These are the paths to confirm on real models and accounts.
+- **Now automated:** `.github/workflows/ci.yml` runs unit tests, Playwright UI tests (including an axe accessibility audit in light and dark themes), and `scripts/check-pages.mjs`, which fails when `docs/` is not the byte-exact build of the committed source. A weekly / on-demand `real-models` job downloads Whisper Tiny and OPUS models from Hugging Face and runs `scripts/local-inference-smoke.mjs` three ways: English with a known language, English with Detect, and **French with Detect** (fails if the transcript is saved as anything but `fr`, which catches the old forced-English behaviour). GitHub-hosted runners have no GPU, so this covers the WebAssembly path; WebGPU still needs a manual run on a GPU machine.
+- Builds are reproducible across machines: optional platform-specific packages are listed from the lockfile instead of from whatever happened to install (a clean build of `b5b4fc5` elsewhere matched the committed `docs/` byte for byte apart from those notices).
+- Review fixes: API keys are no longer remembered on the shared `github.io` origin (previously saved keys are removed from storage on load, usable until reload); deploys keep the previous two releases' hashed assets and open tabs get a reload prompt instead of failing; persistent storage is requested once the library holds something, with a monthly backup reminder if refused; empty ARIA states and low-contrast secondary text fixed (axe now passes on Home, Discover, Library, Settings, the episode sheet and Read along).
+- Still not verified: live OpenRouter/Puter accounts, Safari/Firefox, and WebGPU on real hardware.
+
 ## Provider model discovery, rate-limit recovery and additional adapters (2026-11-18)
 
 - Reproduced safe classification of 400/404 model/auth/context errors, partial-translation failure and explicit resume with transport fixtures. Fixed a settings override that discarded the selected model. Old restricted/retired defaults migrate once; later explicit selections persist. Together moves to its documented `.ai` translation endpoint, and credentials remain scoped to the exact provider/endpoint.

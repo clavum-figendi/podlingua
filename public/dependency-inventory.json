@@ -1,5 +1,26 @@
 [
   {
+    "name": "@emnapi/core",
+    "version": "2.0.0-beta.2",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@emnapi/runtime",
+    "version": "1.11.3",
+    "license": "MIT",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@emnapi/wasi-threads",
+    "version": "2.2.0",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
     "name": "@fontsource-variable/atkinson-hyperlegible-next",
     "version": "5.3.0",
     "license": "OFL-1.1",
@@ -59,48 +80,193 @@
     }
   },
   {
+    "name": "@img/sharp-darwin-arm64",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-darwin-x64",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-freebsd-wasm32",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-darwin-arm64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-darwin-x64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-linux-arm",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-linux-arm64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-linux-ppc64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-linux-riscv64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-linux-s390x",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
     "name": "@img/sharp-libvips-linux-x64",
     "version": "1.3.4",
     "license": "LGPL-3.0-or-later",
     "dev": false,
-    "repository": {
-      "type": "git",
-      "url": "git+https://github.com/lovell/sharp-libvips.git",
-      "directory": "npm/linux-x64"
-    }
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-libvips-linuxmusl-arm64",
+    "version": "1.3.4",
+    "license": "LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
   },
   {
     "name": "@img/sharp-libvips-linuxmusl-x64",
     "version": "1.3.4",
     "license": "LGPL-3.0-or-later",
     "dev": false,
-    "repository": {
-      "type": "git",
-      "url": "git+https://github.com/lovell/sharp-libvips.git",
-      "directory": "npm/linuxmusl-x64"
-    }
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-linux-arm",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-linux-arm64",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-linux-ppc64",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-linux-riscv64",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-linux-s390x",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
   },
   {
     "name": "@img/sharp-linux-x64",
     "version": "0.35.5",
     "license": "Apache-2.0",
     "dev": false,
-    "repository": {
-      "type": "git",
-      "url": "git+https://github.com/lovell/sharp.git",
-      "directory": "npm/linux-x64"
-    }
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-linuxmusl-arm64",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
   },
   {
     "name": "@img/sharp-linuxmusl-x64",
     "version": "0.35.5",
     "license": "Apache-2.0",
     "dev": false,
-    "repository": {
-      "type": "git",
-      "url": "git+https://github.com/lovell/sharp.git",
-      "directory": "npm/linuxmusl-x64"
-    }
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-wasm32",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later AND MIT",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-webcontainers-wasm32",
+    "version": "0.35.5",
+    "license": "Apache-2.0",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-win32-arm64",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-win32-ia32",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@img/sharp-win32-x64",
+    "version": "0.35.5",
+    "license": "Apache-2.0 AND LGPL-3.0-or-later",
+    "dev": false,
+    "optional": true
+  },
+  {
+    "name": "@napi-rs/wasm-runtime",
+    "version": "1.2.6",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
   },
   {
     "name": "@oxc-project/types",
@@ -214,15 +380,123 @@
     }
   },
   {
+    "name": "@rolldown/binding-android-arm-eabi",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-android-arm64",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-darwin-arm64",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-darwin-x64",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-freebsd-x64",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-linux-arm-gnueabihf",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-linux-arm64-gnu",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-linux-arm64-musl",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-linux-ppc64-gnu",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-linux-s390x-gnu",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
     "name": "@rolldown/binding-linux-x64-gnu",
     "version": "1.2.19",
     "license": "MIT",
     "dev": true,
-    "repository": {
-      "type": "git",
-      "url": "git+https://github.com/rolldown/rolldown.git",
-      "directory": "packages/rolldown"
-    }
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-linux-x64-musl",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-openharmony-arm64",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-wasm32-wasi",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@emnapi/runtime",
+    "version": "2.0.0-beta.2",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-win32-arm64-msvc",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "@rolldown/binding-win32-x64-msvc",
+    "version": "1.2.19",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
   },
   {
     "name": "@rolldown/pluginutils",
@@ -234,6 +508,13 @@
       "url": "git+https://github.com/rolldown/plugins.git",
       "directory": "packages/pluginutils"
     }
+  },
+  {
+    "name": "@tybys/wasm-util",
+    "version": "0.10.5",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
   },
   {
     "name": "@types/node",
@@ -264,6 +545,16 @@
     "repository": {
       "type": "git",
       "url": "https://github.com/cthackers/adm-zip.git"
+    }
+  },
+  {
+    "name": "axe-core",
+    "version": "4.14.1",
+    "license": "MPL-2.0",
+    "dev": true,
+    "repository": {
+      "type": "git",
+      "url": "https://github.com/dequelabs/axe-core.git"
     }
   },
   {
@@ -351,6 +642,13 @@
     }
   },
   {
+    "name": "fsevents",
+    "version": "2.3.3",
+    "license": "MIT",
+    "dev": true,
+    "optional": true
+  },
+  {
     "name": "global-agent",
     "version": "4.1.7",
     "license": "BSD-3-Clause",
@@ -411,14 +709,81 @@
     }
   },
   {
+    "name": "lightningcss-android-arm64",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-darwin-arm64",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-darwin-x64",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-freebsd-x64",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-linux-arm-gnueabihf",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-linux-arm64-gnu",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-linux-arm64-musl",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
     "name": "lightningcss-linux-x64-gnu",
     "version": "1.33.0",
     "license": "MPL-2.0",
     "dev": true,
-    "repository": {
-      "type": "git",
-      "url": "https://github.com/parcel-bundler/lightningcss.git"
-    }
+    "optional": true
+  },
+  {
+    "name": "lightningcss-linux-x64-musl",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-win32-arm64-msvc",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
+  },
+  {
+    "name": "lightningcss-win32-x64-msvc",
+    "version": "1.33.0",
+    "license": "MPL-2.0",
+    "dev": true,
+    "optional": true
   },
   {
     "name": "long",
@@ -623,6 +988,13 @@
       "type": "git",
       "url": "git+https://github.com/thecodrr/fdir.git"
     }
+  },
+  {
+    "name": "tslib",
+    "version": "2.9.1",
+    "license": "0BSD",
+    "dev": false,
+    "optional": true
   },
   {
     "name": "type-fest",

@@ -6,8 +6,9 @@ import {icon} from './ui/icons.js';
 import {cover, ring} from './ui/parts.js';
 import {toast, refreshSheet, sheetOpen} from './ui/feedback.js';
 import {store, onStore, reload, coverOf, showTitle} from './services/store.js';
-import {onPrefs, prefs, setProvider, setKey} from './services/prefs.js';
+import {onPrefs, prefs, setProvider, setKey, rememberedKeysRemoved} from './services/prefs.js';
 import {completeOpenRouterSignIn} from './services/openrouter-auth.js';
+import {checkForUpdate, looksLikeStaleAsset} from './services/updates.js';
 import {onJobs, jobs, setBlockedHandler, restoreJobs, busy} from './services/jobs.js';
 import {media, player, onPlayer, onTick, load, toggle, skipBy, current} from './services/player.js';
 import * as library from './services/library.js';
@@ -40,7 +41,12 @@ document.querySelector('#app').innerHTML = String(html`
   <div id="media-dock"></div>`);
 document.querySelector('#media-dock').append(media);
 
-setErrorHandler(error => { console.error(error); toast(error?.message || String(error), {error: true}); });
+setErrorHandler(async error => {
+  console.error(error);
+  // A chunk of the previous deployment that no longer exists: offer the new version instead of the raw error.
+  if (looksLikeStaleAsset(error) && await checkForUpdate()) return;
+  toast(error?.message || String(error), {error: true});
+});
 
 let route = {name: 'home', args: []};
 const parse = () => {
@@ -79,6 +85,7 @@ async function keepAwake(on) {
   } catch { wakeLock = null; /* Denied (battery saver, unsupported): the note still asks to keep the tab open. */ }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake) keepAwake(true); });
+window.addEventListener('unhandledrejection', event => { if (looksLikeStaleAsset(event.reason)) checkForUpdate(); });
 window.addEventListener('beforeunload', event => { if (busy()) { event.preventDefault(); event.returnValue = ''; } });
 
 function navigate() {
@@ -156,6 +163,7 @@ window.addEventListener('podlingua:render', render);
 library.startAutomation(error => toast(error.message, {error: true}));
 await reload().catch(error => toast(error.message, {error: true}));
 restoreJobs().catch(() => {});
+if (rememberedKeysRemoved) toast('Saved API keys were removed from this browser for safety: other apps share this address. They work until you reload.');
 if (store.state.lastEpisodeId && store.byId.has(store.state.lastEpisodeId)) load(store.state.lastEpisodeId).catch(() => {});
 navigate();
 completeOpenRouterSignIn().then(result => {

@@ -5,6 +5,7 @@ import {download, publisherTranscript} from './library.js';
 import {put} from './store.js';
 import {prefs, getKey} from './prefs.js';
 import {loadJobs, saveJobs} from './job-store.js';
+import {ensurePersistent} from './durability.js';
 
 /** Sequential background work: download → transcript → translation, one step at a time. */
 export const jobs = [];
@@ -106,6 +107,7 @@ async function pump() {
   try {
     await execute(job, controller.signal);
     job.status = 'done';
+    if (job.kind === 'asr' || job.kind === 'translate') ensurePersistent();
   } catch (error) {
     job.status = controller.signal.aborted ? 'cancelled' : 'error';
     job.error = controller.signal.aborted ? 'Cancelled. Work already accepted by an online service may still be billed.' : error.message;

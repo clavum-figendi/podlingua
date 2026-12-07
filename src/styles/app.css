@@ -2,7 +2,7 @@
    and a marker-yellow sweep that is reserved for the words being heard right now. */
 :root {
   --paper: #f3f5f7; --surface: #fff; --sunken: #e9edf1; --line: #dce1e7;
-  --ink: #172031; --ink-2: #4b5568; --ink-3: #737c8c;
+  --ink: #172031; --ink-2: #4b5568; --ink-3: #5f6878;
   --lagoon: #0a7c82; --lagoon-ink: #fff; --lagoon-soft: #ddf0f0; --lagoon-text: #086a70;
   --marker: #ffd84d; --mark-bg: rgb(255 216 77 / .8);
   --danger: #b9382a; --danger-soft: #fbe6e2; --warn: #8a5d00;
@@ -17,7 +17,7 @@
 @media (prefers-color-scheme: dark) {
   :root[data-theme='system'] {
     --paper: #0e1218; --surface: #161b23; --sunken: #1e242e; --line: #2a313d;
-    --ink: #e7ebf1; --ink-2: #aab3c1; --ink-3: #828b99;
+    --ink: #e7ebf1; --ink-2: #aab3c1; --ink-3: #939cab;
     --lagoon: #46bdb8; --lagoon-ink: #04282a; --lagoon-soft: #13373a; --lagoon-text: #6fd2cd;
     --marker: #f5c93a; --mark-bg: rgb(245 201 58 / .34); --danger: #ef7a68; --danger-soft: #3a1d19; --warn: #f0c35a;
     --shadow: 0 10px 30px rgb(0 0 0 / .45);
@@ -25,7 +25,7 @@
 }
 :root[data-theme='dark'] {
   --paper: #0e1218; --surface: #161b23; --sunken: #1e242e; --line: #2a313d;
-  --ink: #e7ebf1; --ink-2: #aab3c1; --ink-3: #828b99;
+  --ink: #e7ebf1; --ink-2: #aab3c1; --ink-3: #939cab;
   --lagoon: #46bdb8; --lagoon-ink: #04282a; --lagoon-soft: #13373a; --lagoon-text: #6fd2cd;
   --marker: #f5c93a; --mark-bg: rgb(245 201 58 / .34); --danger: #ef7a68; --danger-soft: #3a1d19; --warn: #f0c35a;
   --shadow: 0 10px 30px rgb(0 0 0 / .45);
