@@ -1,0 +1,1 @@
+export{i as fetchResource}from"./podcasts-BtJAQ9D-.js";
