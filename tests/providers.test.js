@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as e from '../src/engines.js';
 const cfg = provider => ({provider,allowCloud:true,key:'test-secret',source:'en',target:'de'});
-function fakeAudio() {
+function fakeAudio(seconds=31) {
   const original=globalThis.AudioContext;
-  globalThis.AudioContext=class {async decodeAudioData(){return {sampleRate:16000,numberOfChannels:1,length:16000*31,getChannelData:()=>new Float32Array(16000*31)};} async close(){}};
+  globalThis.AudioContext=class {async decodeAudioData(){return {sampleRate:16000,numberOfChannels:1,length:16000*seconds,getChannelData:()=>new Float32Array(16000*seconds)};} async close(){}};
   return ()=>{globalThis.AudioContext=original;};
 }
-test('mocked hosted Whisper uploads bounded WAV chunks with exact offsets and security flags',async()=>{
-  const restore=fakeAudio(), original=globalThis.fetch,calls=[];
+test('mocked hosted Whisper uploads bounded ten-minute WAV chunks with exact offsets and security flags',async()=>{
+  const restore=fakeAudio(610), original=globalThis.fetch,calls=[];
   globalThis.fetch=async(url,init)=>{calls.push({url,init});return Response.json({language:'english',segments:[{start:0,end:1,text:'Hi'}]});};
   try {
     const out=await e.transcribe(new Blob(['audio']),cfg('openai'));
-    assert.deepEqual(out.segments.map(s=>s.start),[0,30]);
+    assert.deepEqual(out.segments.map(s=>s.start),[0,600]);
     assert.equal(out.language,'en');
     for(const {url,init} of calls){assert.match(url,/\/audio\/transcriptions$/);assert.equal(init.body.get('response_format'),'verbose_json');assert.equal(init.body.get('model'),'whisper-1');assert.equal(init.body.get('file').type,'audio/wav');assert.equal(init.redirect,'error');assert.equal(init.credentials,'omit');}
     assert.equal(calls.length,2);

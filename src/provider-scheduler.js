@@ -54,3 +54,4 @@ export function createProviderScheduler(options = {}) {
   };
 }
 export const translationScheduler = createProviderScheduler();
+export const asrScheduler = createProviderScheduler();

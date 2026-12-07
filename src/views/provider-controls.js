@@ -3,6 +3,7 @@ import {ask} from '../ui/feedback.js';
 import {prefs, savePrefs, providerOf, getKey, engineConfig} from '../services/prefs.js';
 import {listProviderModels, modelCatalogRequest, supportsModelCatalog, needsTranslationModel} from '../provider-models.js';
 import {providerSetupIssue} from '../additional-providers.js';
+import {defaultRequestInterval} from '../engines.js';
 
 const states = new Map();
 const redraw = () => window.dispatchEvent(new Event('podlingua:render'));
@@ -25,7 +26,7 @@ export function providerModelControls(kind, {limits = false} = {}) {
     ${limits ? html`<div class="inline-fields">
       <label class="field"><span>Output tokens</span><input type="number" min="256" max="16384" step="256" value="${current.maxOutputTokens ?? 2048}" aria-label="Maximum translation output tokens" data-change="provider-limit" data-kind="${kind}" data-key="maxOutputTokens"></label>
       <label class="field"><span>Batch characters</span><input type="number" min="4000" max="32000" step="1000" value="${current.batchCharacters ?? 6000}" aria-label="Maximum translation batch characters" data-change="provider-limit" data-kind="${kind}" data-key="batchCharacters"></label>
-      <label class="field"><span>Request spacing (ms)</span><input type="number" min="0" max="60000" step="250" value="${current.requestIntervalMs ?? (p.id === 'mistral' ? 2500 : 1500)}" aria-label="Translation request interval milliseconds" data-change="provider-limit" data-kind="${kind}" data-key="requestIntervalMs"></label>
+      <label class="field"><span>Request spacing (ms)</span><input type="number" min="0" max="60000" step="250" value="${current.requestIntervalMs ?? defaultRequestInterval(p.id)}" aria-label="Translation request interval milliseconds" data-change="provider-limit" data-kind="${kind}" data-key="requestIntervalMs"></label>
     </div><p class="fineprint">Requests are serialized per origin and share cooldowns across tabs where supported. DeepL's relay always uses at least 1,250 ms spacing. These controls do not increase vendor quotas or cap vendor-side spending.</p>` : ''}
   </div>`;
 }

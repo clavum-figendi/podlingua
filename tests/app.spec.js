@@ -113,3 +113,47 @@ test('phones get bottom tabs and bottom sheets', async ({page}) => {
   const sheet = await page.locator('#sheet').boundingBox();
   expect(Math.round(sheet.y + sheet.height)).toBeGreaterThanOrEqual(843);
 });
+
+test('the language pair fits a 390 px phone without horizontal scrolling', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('/podlingua/#/home');
+  await page.locator('.hero-pair select').last().selectOption('zh-TW');
+  for (const route of ['home', 'settings']) {
+    await page.goto(`/podlingua/#/${route}`);
+    await expect(page.locator('.lang-pair').first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const pair = await page.locator('.lang-pair').first().boundingBox();
+    expect(pair.x + pair.width).toBeLessThanOrEqual(390);
+  }
+});
+
+test('Sign in with OpenRouter fills the key through PKCE and returns to the same Read along sheet', async ({page}) => {
+  await follow(page);
+  let exchange;
+  await page.route('https://openrouter.ai/auth**', route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.get('code_challenge')).toMatch(/^[\w-]{43}$/);
+    return route.fulfill({status: 302, headers: {Location: `${url.searchParams.get('callback_url')}?code=fixture-code`}});
+  });
+  await page.route('https://openrouter.ai/api/v1/auth/keys', route => {
+    exchange = route.request().postDataJSON();
+    return route.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, json: {key: 'sk-or-v1-fixture', user_id: null}});
+  });
+  await page.locator('.ep-main').first().click();
+  await page.locator('#sheet [data-act="process"][data-kind="asr"]').click();
+  await page.locator('[data-change="flow-engine"][data-kind="translation"][value="online"]').check({force: true});
+  await page.locator('[data-change="flow-provider"]').selectOption('openrouter');
+  await page.locator('[data-act="openrouter-signin"]').click();
+  await expect(page.getByText('Signed in with OpenRouter')).toBeVisible();
+  expect(exchange).toMatchObject({code: 'fixture-code', code_challenge_method: 'S256'});
+  expect(exchange.code_verifier).toMatch(/^[\w-]{43}$/);
+  expect(page.url()).not.toContain('code=');
+  await expect(page.locator('[data-input="flow-key"][data-kind="translation"]')).toHaveValue('sk-or-v1-fixture');
+  await expect(page.getByLabel('Translation model ID')).toHaveValue('openrouter/free');
+  await page.locator('[data-change="flow-remember-key"][data-kind="translation"]').check();
+  await page.reload();
+  await page.locator('.ep-main').first().click();
+  await page.locator('#sheet [data-act="process"][data-kind="asr"]').click();
+  await expect(page.locator('[data-input="flow-key"][data-kind="translation"]')).toHaveValue('sk-or-v1-fixture');
+});

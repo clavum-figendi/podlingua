@@ -1,6 +1,7 @@
 import {mixChannels,validateAudioDuration} from './audio-worker.js';
 import {readProviderJSON, providerError} from './provider-http.js';
-import {translationScheduler} from './provider-scheduler.js';
+import {translationScheduler, asrScheduler} from './provider-scheduler.js';
+import {unknownLanguage, builtinTranslatorUsable, createBuiltinTranslator, detectTextLanguage} from './browser-ai.js';
 import {additionalTranslationProviders, providerSetupIssue, isRivaTranslation, rivaMessages} from './additional-providers.js';
 // Provider adapters are independent implementations of the documented public APIs.
 const catalog = rows => rows.map(([id,name,model,endpoint,description]) => ({id,name,model,endpoint,description:description || 'User account/key required. Browser CORS support depends on the service; charges and quotas may apply.'}));
@@ -25,7 +26,7 @@ export const translationProviders = catalog([
   ['openai','OpenAI','gpt-4o-mini','https://api.openai.com/v1/chat/completions'],
   ['groq','Groq','','https://api.groq.com/openai/v1/chat/completions'],
   ['together','Together AI','','https://api.together.ai/v1/chat/completions'],
-  ['openrouter','OpenRouter','openai/gpt-4o-mini','https://openrouter.ai/api/v1/chat/completions'],
+  ['openrouter','OpenRouter','openrouter/free','https://openrouter.ai/api/v1/chat/completions','Sign in with your OpenRouter account (no key copying). The default openrouter/free router uses free models: $0, about 20 requests/minute and 50/day without purchased credits; free-model providers may log prompts. Choose a paid model for private or higher-volume use.'],
   ['fireworks','Fireworks','','https://api.fireworks.ai/inference/v1/chat/completions'],
   ['mistral','Mistral','mistral-small-latest','https://api.mistral.ai/v1/chat/completions'],
   ['ollama','Ollama','llama3.2','http://localhost:11434/v1/chat/completions','Local server, not browser inference. Requires transfer consent. HTTP localhost may be blocked as mixed content; configure CORS.'],
@@ -76,10 +77,38 @@ export function parseASR(provider,data,offset=0) {
     return out;
   });
 }
+const FRAME=160,CUT_WINDOW=10;
+/**
+ * Splits 16 kHz PCM into chunks of at most `seconds`, cutting at the quietest
+ * 100 ms (10 ms resolution) within the last few seconds of each chunk, so words
+ * are not severed at fixed boundaries. Ties prefer the latest cut. O(n) overall.
+ */
 export function chunkPCM(pcm,seconds=30) {
   if(!(pcm instanceof Float32Array)||!Number.isInteger(seconds)||seconds<1||seconds>600) throw new Error('Invalid PCM/chunk size');
-  const chunks=[];
-  for(let start=0;start<pcm.length;start+=seconds*16000) chunks.push({offset:start/16000,pcm:pcm.subarray(start,start+seconds*16000)});
+  const max=seconds*16000,search=Math.min(5*16000,Math.floor(max/6)),chunks=[];
+  for(let start=0;start<pcm.length;) {
+    let end=start+max;
+    if(end>=pcm.length) end=pcm.length;
+    else if(search>=FRAME*CUT_WINDOW) {
+      const first=Math.ceil((end-search)/FRAME),last=Math.floor(end/FRAME),half=CUT_WINDOW>>1;
+      const energy=new Float64Array(last-first+CUT_WINDOW);
+      for(let f=0;f<energy.length;f++){
+        const a=(first-half+f)*FRAME;let sum=0;
+        for(let i=Math.max(0,a),b=Math.min(pcm.length,a+FRAME);i<b;i++)sum+=pcm[i]*pcm[i];
+        energy[f]=sum;
+      }
+      let window=0;for(let f=0;f<CUT_WINDOW;f++)window+=energy[f];
+      let best=Infinity,bestFrame=last;
+      for(let frame=first;frame<=last;frame++){
+        const f=frame-first;
+        if(f)window+=energy[f+CUT_WINDOW-1]-energy[f-1];
+        if(window<=best){best=window;bestFrame=frame;}
+      }
+      end=Math.min(end,Math.max(start+FRAME,bestFrame*FRAME));
+    }
+    chunks.push({offset:start/16000,pcm:pcm.subarray(start,end)});
+    start=end;
+  }
   return chunks;
 }
 export function encodeWav(pcm) {
@@ -89,6 +118,8 @@ export function encodeWav(pcm) {
   pcm.forEach((x,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*(x<0?32768:32767),true));
   return b;
 }
+const HOSTED_CHUNK_SECONDS=600,LOCAL_CHUNK_SECONDS=30;
+const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),n=>n.toString(16).padStart(2,'0')).join('');
 export async function transcribe(file,config,opts={}) {
   const c=providerConfig(config,asrProviders);
   if(!(file instanceof Blob)||!file.size)throw new Error('Provide a non-empty audio file.');
@@ -107,67 +138,136 @@ export async function transcribe(file,config,opts={}) {
     }
     onProgress({status:'decoding'});
     const pcm=await decodeTo16kPCM(file,operation.signal,maxUpload*1024*1024);
-    const chunks=chunkPCM(pcm,30);
+    // Hosted Whisper endpoints accept long files (25 MB ≈ 13 min of 16 kHz WAV):
+    // fewer, larger requests stay inside per-minute request limits and minimum billing units.
+    const chunkSeconds=c.provider==='local'?LOCAL_CHUNK_SECONDS:HOSTED_CHUNK_SECONDS;
+    const chunks=chunkPCM(pcm,chunkSeconds);
     if(c.provider!=='local' && pcm.length*2+chunks.length*44>maxUpload*1024*1024)throw new Error('Decoded WAV chunks exceed your total upload budget. Increase the budget explicitly or shorten the audio. No requests sent.');
+    const requested=unknownLanguage(c.source)?undefined:c.source;
+    const identity=await digest({provider:c.provider,endpoint:c.endpoint,model:c.model,source:requested||'',samples:pcm.length,size:file.size,chunkSeconds});
+    const resume=opts.resume;
+    if(resume && (resume.identity!==identity || !Number.isInteger(resume.next) || resume.next<0 || resume.next>chunks.length || !Array.isArray(resume.segments)))throw new Error('The audio, language, model or service changed. Start a new transcript instead of resuming.');
     if(c.provider==='local')local=localRunner(operation.signal,onProgress);
-    let language=c.source && c.source!=='auto' ? c.source : undefined;
-    const segments=[];
-    for(const [index,chunk] of chunks.entries()) {
+    let language=requested || resume?.language || undefined;
+    if(!language && c.provider==='local')language=await detectSpokenLanguage(local,chunks,c,operation.signal,onProgress);
+    const segments=resume?[...resume.segments]:[];
+    for(let index=resume?.next || 0;index<chunks.length;index++) {
+      const chunk=chunks[index];
       operation.signal.throwIfAborted();
       onProgress({status:'transcribing',progress:Math.round(index/chunks.length*100)});
       const data=c.provider==='local'
         ? await local.run({task:'asr',model:c.model,pcm:chunk.pcm,source:language,offlineOnly:c.offlineOnly===true})
-        : await requestASR(c,chunk.pcm,language,operation.signal);
+        : await waitOutRateLimits(()=>(opts.scheduler || asrScheduler).run(apiURL(c,'audio/transcriptions'),()=>requestASR(c,chunk.pcm,language,operation.signal),{signal:operation.signal,intervalMs:c.provider==='groq'?3000:1000,onWait:onProgress}),c.name,operation.signal,onProgress,waitOptions(opts));
       const parsed=c.provider==='local'?parseLocalChunks(data,chunk.offset):parseASR(c.provider,data,chunk.offset);
       if(!language && data.language)language=normalizeLanguage(data.language);
       segments.push(...parsed);
+      opts.onCheckpoint?.({identity,next:index+1,segments:[...segments],language});
     }
     return {language:language || 'unknown',provider:c.provider,model:c.model,segments};
   } finally {local?.close();onProgress({status:'idle'});operation.close();}
 }
 export async function translate(doc,config,opts={}) {
   const c=providerConfig(config,translationProviders);
-  const source=c.source && c.source!=='auto' ? c.source : doc.language || 'auto';
+  let source=!unknownLanguage(c.source) ? c.source : !unknownLanguage(doc.language) ? doc.language : 'auto';
   if(!c.target || c.target==='auto') throw new Error('Select a target language.');
   if(!Array.isArray(doc.segments) || doc.segments.length>20000) throw new Error('Invalid or excessive segment count');
   const batchCharacters=Number(c.batchCharacters ?? 6000);
   if(!Number.isInteger(batchCharacters)||batchCharacters<4000||batchCharacters>32000)throw new Error('Translation batch characters must be 4000–32000.');
-  if(c.provider==='local' && ['auto','unknown','und',''].includes(source.toLowerCase()))throw new Error('Select an explicit source language in Engine settings before local translation. Whisper automatic detection does not expose a saved language in this integration.');
+  if(c.provider==='local' && source==='auto')source=await detectTextLanguage(doc.segments.slice(0,60).map(s=>s.text).join(' '),{signal:opts.signal}) || 'auto';
+  if(c.provider==='local' && source==='auto')throw new Error('Select the source language before on-device translation: it could not be detected from the transcript.');
+  if(c.provider==='local' && c.autoModel===true)c.model=await builtinTranslatorUsable(source,c.target)?BUILTIN_MODEL:localModelFor(source,c.target);
   for(const segment of doc.segments){
     if(typeof segment.text!=='string'||segment.text.length>4000)throw new Error('Translation segment exceeds 4000 characters. Split it first. No requests sent.');
     if(c.provider==='mymemory' && new TextEncoder().encode(segment.text).length>500)throw new Error('MyMemory accepts segments of at most 500 UTF-8 bytes. No requests sent.');
   }
-  const identity=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({provider:c.provider,endpoint:c.endpoint,model:c.model,source,target:c.target,segments:doc.segments.map(s=>[s.start,s.end,s.text,s.speaker])})))),n=>n.toString(16).padStart(2,'0')).join('');
+  const identity=await digest({provider:c.provider,endpoint:c.endpoint,model:c.model,source,target:c.target,segments:doc.segments.map(s=>[s.start,s.end,s.text,s.speaker])});
   if(opts.resume && (opts.resume.identity!==identity || !Array.isArray(opts.resume.translations) || opts.resume.translations.length>doc.segments.length || opts.resume.translations.some(t=>typeof t!=='string'||t.length>16000)))throw new Error('The transcript, languages, model or endpoint changed. Start a new translation instead of resuming this checkpoint.');
   const operation=jobScope(c,opts.signal);
-  let local;
+  let local,builtin;
   try {
     operation.signal.throwIfAborted();
-    if(c.provider==='local')local=localRunner(operation.signal,opts.onProgress);
+    if(c.model===BUILTIN_MODEL && c.provider==='local')builtin=await createBuiltinTranslator(source,c.target,{signal:operation.signal,onProgress:opts.onProgress});
+    else if(c.provider==='local')local=localRunner(operation.signal,opts.onProgress);
+    const llm=!['local','deepl','google','microsoft','libretranslate','mymemory'].includes(c.provider);
+    // Output must fit the token budget too (≈2 characters per output token is conservative across scripts).
+    const characters=llm?Math.max(1000,Math.min(batchCharacters,Number(c.maxOutputTokens ?? 2048)*2)):batchCharacters;
+    const intervalMs=Math.max(c.provider==='deepl'?1250:0,Number(c.requestIntervalMs ?? defaultRequestInterval(c.provider)));
+    const send=async batch=>{
+      let request=buildTranslationRequest({...c,source},batch);
+      if(c.provider==='deepl') {
+        while(new TextEncoder().encode(request.body).length>100*1024 && batch.length>1){batch=batch.slice(0,-1);request=buildTranslationRequest({...c,source},batch);}
+        if(new TextEncoder().encode(request.body).length>100*1024)throw new Error('DeepL translation request exceeds the 100 KiB byte limit. Split the text first.');
+      }
+      const data=await waitOutRateLimits(()=>(opts.scheduler || translationScheduler).run(request.url,()=>requestJSON(request,operation.signal,undefined,c.name),{signal:operation.signal,intervalMs,onWait:opts.onProgress}),c.name,operation.signal,opts.onProgress,waitOptions(opts));
+      return parseTranslation(c.provider,data,batch.length,c);
+    };
+    // Language models occasionally merge or drop lines in a long batch: re-send
+    // just that batch in halves instead of failing the whole episode.
+    const sendSplitting=async batch=>{
+      try {return await send(batch);}
+      catch(error){
+        if(!llm || error.code!=='TRANSLATION_SHAPE' || batch.length<2)throw error;
+        opts.onProgress?.({status:'re-sending a batch in smaller parts'});
+        const half=Math.ceil(batch.length/2);
+        return [...await sendSplitting(batch.slice(0,half)),...await sendSplitting(batch.slice(half))];
+      }
+    };
     const translations=opts.resume?[...opts.resume.translations]:[];
     for(let i=translations.length;i<doc.segments.length;) {
       operation.signal.throwIfAborted();
-      const batch=doc.segments.slice(i,i+(c.provider==='mymemory'||isRivaTranslation(c)?1:8)).map(s=>s.text);
+      let batch=doc.segments.slice(i,i+maxBatchSegments(c)).map(s=>s.text);
       if(batch.some(t=>typeof t!=='string'||t.length>4000)) throw new Error('Translation segment exceeds 4000 characters. Split it first.');
-      while(batch.length>1 && batch.reduce((sum,text)=>sum+text.length,0)>batchCharacters)batch.pop();
-      let request=c.provider==='local'?null:buildTranslationRequest({...c,source},batch);
-      if(c.provider==='deepl') {
-        while(new TextEncoder().encode(request.body).length>100*1024 && batch.length>1){batch.pop();request=buildTranslationRequest({...c,source},batch);}
-        if(new TextEncoder().encode(request.body).length>100*1024)throw new Error('DeepL translation request exceeds the 100 KiB byte limit. Split the text first.');
-      }
-      const intervalMs=Math.max(c.provider==='deepl'?1250:0,Number(c.requestIntervalMs ?? (c.provider==='mistral'?2500:1500)));
-      const out=c.provider==='local' ? await local.run({task:'translate',texts:batch,source,target:c.target,model:c.model,offlineOnly:c.offlineOnly===true}) : parseTranslation(c.provider,await (opts.scheduler || translationScheduler).run(request.url,()=>requestJSON(request,operation.signal,undefined,c.name),{signal:operation.signal,intervalMs,onWait:opts.onProgress}),batch.length,c);
+      let size=0,count=0;
+      for(const text of batch){if(count && size+text.length>characters)break;size+=text.length;count++;}
+      batch=batch.slice(0,count);
+      let out;
+      if(builtin){out=[];for(const text of batch)out.push(text.trim()?await builtin.translate(text,{signal:operation.signal}):text);}
+      else if(local)out=await local.run({task:'translate',texts:batch,source,target:c.target,model:c.model,offlineOnly:c.offlineOnly===true});
+      else out=await sendSplitting(batch);
       translations.push(...out);
-      i+=batch.length;
+      i+=out.length;
       opts.onCheckpoint?.({identity,translations:[...translations]});
       opts.onProgress?.({status:'translating',progress:Math.round(translations.length/doc.segments.length*100)});
     }
-    return {...doc,targetLanguage:c.target,translationProvider:c.provider,translationModel:c.model,segments:doc.segments.map((s,i)=>({...s,translation:translations[i]}))};
-  } finally {local?.close();operation.close();}
+    return {...doc,...(unknownLanguage(doc.language) && !unknownLanguage(source)?{language:source}:{}),targetLanguage:c.target,translationProvider:c.provider,translationModel:c.model,segments:doc.segments.map((s,i)=>({...s,translation:translations[i]}))};
+  } finally {local?.close();builtin?.destroy?.();operation.close();}
+}
+export const BUILTIN_MODEL='browser';
+// Spacing that stays under common free-tier request-per-minute limits (Gemini 5, OpenRouter :free 20, Groq 30, Mistral ~1/s).
+const REQUEST_INTERVALS={gemini:12500,openrouter:3200,groq:2100,mistral:2500};
+export const defaultRequestInterval=provider=>REQUEST_INTERVALS[provider] ?? 1500;
+export const OPUS_PAIRS={'en-fr':'Xenova/opus-mt-en-fr','fr-en':'Xenova/opus-mt-fr-en','en-de':'Xenova/opus-mt-en-de','de-en':'Xenova/opus-mt-de-en'};
+/** Smallest app-downloaded model for a pair: a matching OPUS pair, otherwise multilingual M2M100. */
+export const localModelFor=(source,target)=>OPUS_PAIRS[`${String(source).toLowerCase().split('-')[0]}-${String(target).toLowerCase().split('-')[0]}`] || 'Xenova/m2m100_418M';
+/** Most segments one request may carry; character and byte budgets shrink it further. */
+export function maxBatchSegments(c) {
+  if(c.provider==='mymemory'||isRivaTranslation(c))return 1;
+  if(['local','deepl','libretranslate'].includes(c.provider))return 8;
+  if(['google','microsoft'].includes(c.provider))return 100;
+  return 64;
+}
+const RATE_LIMIT_WAITS=6,MAX_RATE_LIMIT_WAIT=300;
+const waitOptions=opts=>({...(opts.sleep?{sleep:opts.sleep}:{}),...(Number.isInteger(opts.rateLimitWaits)?{attempts:opts.rateLimitWaits}:{})});
+/**
+ * A 429 means the provider rejected the request without doing (or billing) the work,
+ * so waiting for the advertised Retry-After and re-sending the same request repeats
+ * nothing already accepted. Daily quotas (long or unknown-but-repeated waits) still stop.
+ */
+export async function waitOutRateLimits(work,provider,signal,onProgress,{sleep=pause,attempts=RATE_LIMIT_WAITS}={}) {
+  for(let attempt=1;;attempt++) {
+    try {return await work();}
+    catch(error) {
+      const limited=error.status===429 || error.code==='PROVIDER_COOLDOWN';
+      const seconds=Number.isFinite(error.retryAfterSeconds)?Math.max(1,error.retryAfterSeconds):Math.min(MAX_RATE_LIMIT_WAIT,15*2**(attempt-1));
+      if(!limited || ['PROVIDER_QUOTA_EXHAUSTED','PROVIDER_DAILY_LIMIT'].includes(error.code) || attempt>attempts || seconds>MAX_RATE_LIMIT_WAIT || signal?.aborted)throw error;
+      for(let left=Math.ceil(seconds);left>0;left--){onProgress?.({status:`${provider} rate limit · continuing in ${left} s`,progress:null});await sleep(1000,signal);}
+    }
+  }
 }
 export async function lookup(text,source,target,config,opts={}) {
   if(typeof text!=='string'||!text.trim()||text.length>200) throw new Error('Select 1–200 characters for lookup.');
-  const doc=await translate({language:source,segments:[{start:0,end:0,text}]},{...config,source,target},opts);
+  // Word lookup is interactive: report a rate limit at once instead of waiting it out.
+  const doc=await translate({language:source,segments:[{start:0,end:0,text}]},{...config,source,target},{rateLimitWaits:0,...opts});
   return doc.segments[0].translation;
 }
 function parseSpeechmatics(data,offset) {
@@ -200,7 +300,8 @@ export function needsDeepLRelay(endpoint) {
 export function buildTranslationRequest(config,texts) {
   const c=providerConfig(config,translationProviders),id=c.provider;
   const setupIssue=providerSetupIssue(c);if(setupIssue)throw new Error(setupIssue);
-  if(!Array.isArray(texts)||!texts.length||texts.length>8||texts.some(t=>typeof t!=='string'||t.length>4000))throw new Error('Invalid translation batch');
+  if(texts?.length>maxBatchSegments(c))throw new Error(`This service accepts at most ${maxBatchSegments(c)} segment(s) per request.`);
+  if(!Array.isArray(texts)||!texts.length||texts.some(t=>typeof t!=='string'||t.length>4000))throw new Error('Invalid translation batch');
   let url=c.endpoint.replace('{model}',encodeURIComponent(c.model));
   const headers={'Content-Type':'application/json'};
   let body;
@@ -263,9 +364,9 @@ export function parseTranslation(id,data,count,config={}) {
   else if(id==='mymemory') {if(Number(data.responseStatus)!==200)throw new Error('MyMemory translation failed');out=[decodeEntities(data.responseData?.translatedText)];}
   else {
     const text=id==='gemini'?data.candidates?.[0]?.content?.parts?.map(p=>p.text || '').join(''):id==='anthropic'?data.content?.filter(p=>p.type==='text').map(p=>p.text).join(''):data.choices?.[0]?.message?.content;
-    try {out=JSON.parse(text?.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));} catch {throw new Error('Invalid translation JSON array');}
+    try {out=JSON.parse(text?.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));} catch {throw Object.assign(new Error('Invalid translation JSON array'),{code:'TRANSLATION_SHAPE'});}
   }
-  if(!Array.isArray(out)||out.length!==count||out.some(t=>typeof t!=='string'||t.length>16000))throw new Error('Translation batch count or text is invalid');
+  if(!Array.isArray(out)||out.length!==count||out.some(t=>typeof t!=='string'||t.length>16000))throw Object.assign(new Error('Translation batch count or text is invalid'),{code:'TRANSLATION_SHAPE'});
   return out;
 }
 function decodeEntities(text) {
@@ -293,9 +394,26 @@ async function requestJSON(request,signal,maxBytes=8*1024*1024,provider='Provide
   if(!response.ok)throw await providerError(response,provider,signal);
   return readProviderJSON(response,maxBytes,signal);
 }
+// Whisper-compatible APIs report full language names (verbose_json): map all 99.
+const WHISPER_NAMES=Object.fromEntries('en english zh chinese de german es spanish ru russian ko korean fr french ja japanese pt portuguese tr turkish pl polish ca catalan nl dutch ar arabic sv swedish it italian id indonesian hi hindi fi finnish vi vietnamese he hebrew uk ukrainian el greek ms malay cs czech ro romanian da danish hu hungarian ta tamil no norwegian th thai ur urdu hr croatian bg bulgarian lt lithuanian la latin mi maori ml malayalam cy welsh sk slovak te telugu fa persian lv latvian bn bengali sr serbian az azerbaijani sl slovenian kn kannada et estonian mk macedonian br breton eu basque is icelandic hy armenian ne nepali mn mongolian bs bosnian kk kazakh sq albanian sw swahili gl galician mr marathi pa punjabi si sinhala km khmer sn shona yo yoruba so somali af afrikaans oc occitan ka georgian be belarusian tg tajik sd sindhi gu gujarati am amharic yi yiddish lo lao uz uzbek fo faroese ht haitian ps pashto tk turkmen nn nynorsk mt maltese sa sanskrit lb luxembourgish my myanmar bo tibetan tl tagalog mg malagasy as assamese tt tatar haw hawaiian ln lingala ha hausa ba bashkir jw javanese su sundanese'.split(' ').reduce((pairs,word,i,all)=>i%2?pairs:[...pairs,[all[i+1],word]],[]));
 function normalizeLanguage(value) {
-  const names={english:'en',french:'fr',german:'de',spanish:'es',italian:'it',portuguese:'pt',chinese:'zh',japanese:'ja',arabic:'ar',russian:'ru'};
-  return names[String(value).toLowerCase()] || String(value).toLowerCase();
+  const key=String(value).toLowerCase().replace(/[\s_]+creole$/,'').trim();
+  return WHISPER_NAMES[key] || key;
+}
+/** Pools Whisper language scores over up to three of the loudest excerpts (intros are often music). */
+async function detectSpokenLanguage(local,chunks,c,signal,onProgress) {
+  onProgress({status:'identifying language'});
+  const rms=chunk=>{let sum=0;for(let i=0;i<chunk.pcm.length;i+=16)sum+=chunk.pcm[i]*chunk.pcm[i];return sum/Math.max(1,chunk.pcm.length/16);};
+  const candidates=[...new Set([0,Math.floor(chunks.length/3),Math.floor(chunks.length*2/3),chunks.length-1])].map(i=>chunks[i]).filter(chunk=>chunk.pcm.length>=16000);
+  const picked=candidates.sort((a,b)=>rms(b)-rms(a)).slice(0,3);
+  const total={};
+  for(const chunk of picked){
+    signal.throwIfAborted();
+    const {scores}=await local.run({task:'detect',model:c.model,pcm:chunk.pcm,offlineOnly:c.offlineOnly===true});
+    for(const [code,score] of Object.entries(scores))total[code]=(total[code] ?? 0)+score;
+  }
+  const best=Object.entries(total).sort((a,b)=>b[1]-a[1])[0]?.[0];
+  return best?normalizeLanguage(best):undefined;
 }
 export async function decodeTo16kPCM(file,signal,maxBytes) {
   signal.throwIfAborted();
@@ -339,7 +457,7 @@ function prepareAudio(channels,sampleRate,signal){
   });
 }
 export function workerPayload(job){
-  if(job.task!=='asr')return {job,transfer:[]};
+  if(!['asr','detect'].includes(job.task))return {job,transfer:[]};
   const pcm=job.pcm.slice();
   return {job:{...job,pcm},transfer:[pcm.buffer]};
 }

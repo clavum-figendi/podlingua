@@ -4,8 +4,10 @@ import {cover, iconBtn, ring, toggle as switchControl} from '../ui/parts.js';
 import {openSheet, refreshSheet, closeSheet, toast, ask} from '../ui/feedback.js';
 import {store, feedOf, coverOf, showTitle, inQueue} from '../services/store.js';
 import * as library from '../services/library.js';
-import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel} from '../services/jobs.js';
-import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
+import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel, resumable} from '../services/jobs.js';
+import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
+import {startOpenRouterSignIn} from '../services/openrouter-auth.js';
+import {prewarmBuiltinTranslator, unknownLanguage, textDetectionAvailable} from '../browser-ai.js';
 import {player, media, load, removeBookmark} from '../services/player.js';
 import {episodeShare} from '../episode-sharing.js';
 import {fetchRelayAudio, supportsAudioRelay, AUDIO_RELAY_ENDPOINT} from '../audio-relay-client.js';
@@ -27,7 +29,7 @@ function step(e, kind) {
     <span class="step-icon">${working ? ring(job.status === 'running' ? job.progress : 0) : icon(done ? 'check' : kind === 'asr' ? 'transcript' : 'translate')}</span>
     <span class="step-text"><strong>${label}</strong><small>${working ? `${jobLabel(job)}${job.message ? ' · ' + job.message : ''}` : done ? (kind === 'asr' ? `${e.doc.segments.length} lines · ${languageName(e.doc.language)}` : languageName(e.doc.targetLanguage)) : failed && (kind === 'asr') === (failed.kind !== 'translate') ? failed.error : kind === 'translate' && !e.doc ? 'Needs a transcript' : 'Not yet'}</small></span>
     ${working ? html`<button type="button" class="btn small ghost" data-act="job-cancel" data-id="${e.id}">Cancel</button>`
-      : html`${kind === 'translate' && failed?.kind === 'translate' && failed.resume?.translations?.length ? html`<button type="button" class="btn small" data-act="job-retry" data-id="${failed.id}" title="Resume with original provider, model and languages">Resume</button>` : ''}<button type="button" class="btn small ${done ? 'ghost' : ''}" data-act="process" data-id="${e.id}" data-kind="${kind}" ${kind === 'translate' && !e.doc ? 'disabled' : ''}>${done ? 'Redo' : kind === 'asr' ? 'Create' : 'Translate'}</button>`}
+      : html`${failed && (kind === 'asr') === (failed.kind === 'asr') && resumable(failed) ? html`<button type="button" class="btn small" data-act="job-retry" data-id="${failed.id}" title="Resume with original provider, model and languages">Resume</button>` : ''}<button type="button" class="btn small ${done ? 'ghost' : ''}" data-act="process" data-id="${e.id}" data-kind="${kind}" ${kind === 'translate' && !e.doc ? 'disabled' : ''}>${done ? 'Redo' : kind === 'asr' ? 'Create' : 'Translate'}</button>`}
   </div>`;
 }
 function renderEpisode() {
@@ -113,8 +115,12 @@ function engineChoice(kind) {
   </div>
   ${local ? '' : html`<div class="inline-fields">
     <select data-change="flow-provider" data-kind="${kind}" aria-label="Online service">${hosted.map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>
-    <input type="password" autocomplete="off" placeholder="API key (kept until reload)" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">
-  </div>${keyMissing ? html`<p class="hint">${icon('key')}Add a key, or open Settings › Advanced for endpoints.</p>` : ''}${kind === 'translation' ? providerModelControls(kind) : ''}`}`;
+    <input type="password" autocomplete="off" placeholder="${keyRemembered(kind) ? 'API key (remembered)' : 'API key (kept until reload)'}" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">
+  </div>
+  ${p.id === 'openrouter' && !getKey(kind) ? html`<button type="button" class="btn wide" data-act="openrouter-signin">${icon('key')}Sign in with OpenRouter</button><p class="fineprint">Creates a key on your own OpenRouter account. Models ending in “:free” cost nothing (about 50 requests a day; one episode needs roughly 5–15).</p>` : ''}
+  ${keyMissing && p.id !== 'openrouter' ? html`<p class="hint">${icon('key')}Add a key, or open Settings › Advanced for endpoints.</p>` : ''}
+  ${getKey(kind) ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
+  ${kind === 'translation' ? providerModelControls(kind) : ''}`}`;
 }
 function renderProcess() {
   const e = store.byId.get(flow.id);
@@ -124,7 +130,9 @@ function renderProcess() {
   const asrLocal = providerOf('asr').id === 'local', trLocal = providerOf('translation').id === 'local';
   const doTranslate = flow.kind === 'translate' || flow.translate;
   const relayRequired = doTranslate && providerOf('translation').id === 'deepl' && needsDeepLRelay(prefs.translation.endpoint);
-  const sourceMissing = doTranslate && trLocal && flow.source === 'auto' && !(flow.kind === 'translate' && e.doc?.language && !['auto', 'unknown', 'und'].includes(e.doc.language));
+  // Speech recognition identifies the language itself; existing text can be identified by the browser where supported.
+  const detectable = (flow.kind === 'asr' && !flow.publisher) || textDetectionAvailable() || (flow.kind === 'translate' && !unknownLanguage(e.doc?.language));
+  const sourceMissing = doTranslate && trLocal && flow.source === 'auto' && !detectable;
   const blocked = (needsAudio && !e.audioUrl) || sourceMissing || (flow.kind === 'translate' && !e.doc) || (relayRequired && !flow.relayConsent) || (doTranslate && !modelReady('translation'));
   const steps = [
     ...(needsAudio ? [['download', 'Get audio']] : []),
@@ -177,7 +185,8 @@ function processSteps(e) {
     }
   }
   if (doTranslate) {
-    const trSource = source === 'auto' ? e.doc?.language || 'auto' : source;
+    // A new transcript brings its own detected language; only reuse the current one when translating it.
+    const trSource = source !== 'auto' ? source : flow.kind === 'translate' && !unknownLanguage(e.doc?.language) ? e.doc.language : 'auto';
     steps.push({kind: 'translate', config: engineConfig('translation', {source: trSource, target: flow.target, allowTranslationRelay: relayRequired && flow.relayConsent, allowDownload: true, allowCloud: cloud('translation'), model: providerOf('translation').id === 'local' ? resolveLocalTranslationModel(trSource, flow.target) : undefined})});
   }
   return steps;
@@ -234,8 +243,8 @@ function renderActivity() {
   return html`${close}<h2 class="sheet-title">${icon('wave')}Activity</h2>
     ${jobs.length ? html`<ul class="list jobs">${[...jobs].reverse().map(j => html`<li class="job-${j.status}">
       ${j.status === 'running' || j.status === 'queued' ? ring(j.status === 'running' ? j.progress : 0) : icon(statusIcon[j.status])}
-      <span class="grow"><strong>${jobLabel(j)}</strong><small>${j.title}${j.status === 'running' && j.message ? ' · ' + j.message : ''}${j.error ? ' · ' + j.error : ''}${j.status === 'queued' ? ' · Waiting' : ''}${j.status !== 'done' && j.resume?.translations?.length ? ` · ${j.resume.translations.length} translated lines kept in this tab` : ''}</small></span>
-      ${j.status === 'error' || (j.status === 'cancelled' && j.kind === 'translate' && j.resume?.translations?.length) ? iconBtn('refresh', j.resume?.translations?.length ? 'Resume' : 'Retry', 'job-retry', {id: j.id}) : ''}
+      <span class="grow"><strong>${jobLabel(j)}</strong><small>${j.title}${j.status === 'running' && j.message ? ' · ' + j.message : ''}${j.error ? ' · ' + j.error : ''}${j.status === 'queued' ? ' · Waiting' : ''}${resumable(j) ? ` · ${resumable(j)} ${j.kind === 'asr' ? 'transcribed' : 'translated'} lines kept in this tab` : ''}</small></span>
+      ${j.status === 'error' || (j.status === 'cancelled' && resumable(j)) ? iconBtn('refresh', resumable(j) ? 'Resume' : 'Retry', 'job-retry', {id: j.id}) : ''}
       ${j.status === 'error' && j.code === 'MEDIA_NETWORK_BLOCKED' ? iconBtn('upload', 'Get audio', 'job-help', {id: j.episodeId}) : ''}
       ${j.status === 'running' || j.status === 'queued' ? iconBtn('close', 'Cancel', 'job-cancel', {id: j.episodeId}) : iconBtn('close', 'Dismiss', 'job-dismiss', {id: j.id})}
     </li>`)}</ul>` : html`<p class="muted">Nothing running.</p>`}`;
@@ -303,10 +312,12 @@ on('click', {
   'flow-start': async () => {
     const e = store.byId.get(flow.id);
     if (!e) return;
+    if ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'local') prewarmBuiltinTranslator(flow.source === 'auto' ? e.doc?.language : flow.source, flow.target);
     if (flow.kind === 'asr' && e.doc && !await ask('Replace the transcript?', {detail: 'The current transcript and translation are replaced.', confirm: 'Replace'})) return;
     enqueue(e.id, e.title, processSteps(e));
     openEpisode(e.id);
   },
+  'openrouter-signin': () => startOpenRouterSignIn({episode: flow.id, kind: flow.kind}),
   'job-cancel': el => cancel(el.dataset.id),
   'job-retry': el => retry(el.dataset.id),
   'job-dismiss': el => dismiss(el.dataset.id),
@@ -333,6 +344,7 @@ on('change', {
   'flow-target': el => { flow.target = el.value; if (flow.kind === 'asr') flow.translate = true; refreshSheet(); },
   'flow-words': el => { flow.publisher = el.value === 'publisher'; refreshSheet(); },
   'flow-relay-consent': el => { flow.relayConsent = el.checked; refreshSheet(); },
+  'flow-remember-key': el => { rememberKey(el.dataset.kind, el.checked); refreshSheet(); },
   'flow-engine': el => { const kind = el.dataset.kind; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'deepl')); refreshSheet(); },
   'flow-provider': el => { flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
   'share-time': el => { share.withTime = el.checked; refreshSheet(); },

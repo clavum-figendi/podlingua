@@ -16,7 +16,9 @@ export const setBlockedHandler = fn => { blockedHandler = fn; };
 const LABELS = {download: 'Getting audio', publisher: 'Fetching transcript', asr: 'Transcribing', translate: 'Translating'};
 export const jobLabel = job => LABELS[job.kind];
 export const activeJob = episodeId => jobs.find(j => j.episodeId === episodeId && (j.status === 'running' || j.status === 'queued'));
-export const failedJob = episodeId => jobs.findLast(j => j.episodeId === episodeId && (j.status === 'error' || (j.status === 'cancelled' && j.kind === 'translate' && j.resume?.translations?.length)));
+/** Work a failed or cancelled step already finished and kept in this tab (lines translated or transcribed). */
+export const resumable = job => job.status !== 'done' ? (job.resume?.translations?.length || job.resume?.segments?.length || 0) : 0;
+export const failedJob = episodeId => jobs.findLast(j => j.episodeId === episodeId && (j.status === 'error' || (j.status === 'cancelled' && resumable(j))));
 export const busy = () => jobs.some(j => j.status === 'running' || j.status === 'queued');
 
 /** steps: [{kind, config}] executed in order; a failure cancels the rest of the chain. */
@@ -70,7 +72,7 @@ async function execute(job, signal) {
   let doc;
   if (job.kind === 'asr') {
     if (!episode.audio) throw new Error('Get the audio before transcribing.');
-    doc = await transcribe(episode.audio, job.config, {signal, onProgress: update});
+    doc = await transcribe(episode.audio, job.config, {signal, onProgress: update, resume: job.resume, onCheckpoint: checkpoint => { job.resume = checkpoint; }});
   } else {
     if (!episode.doc) throw new Error('Create a transcript first.');
     doc = await translate(episode.doc, job.config, {signal, onProgress: update, resume: job.resume, onCheckpoint: checkpoint => { job.resume = checkpoint; }});

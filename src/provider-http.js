@@ -35,7 +35,9 @@ export async function providerError(response, provider = 'Provider', signal) {
   const parsed = raw && /^\d+$/.test(raw) ? Number(raw) : raw ? Math.ceil((Date.parse(raw) - Date.now()) / 1000) : NaN;
   const wait = Number.isFinite(parsed) && parsed >= 0 ? Math.min(parsed, 7 * 86400) : null;
   let code = 'PROVIDER_REQUEST_FAILED', hint;
-  if(status === 429) {
+  if(status === 429 && rawCode !== 'relay_rate_limit' && /per.?day|daily|requests? per day|rpd/.test(diagnostic)) {
+    code = 'PROVIDER_DAILY_LIMIT'; hint = "The provider's daily request allowance is used up. Completed batches are kept: resume after the daily reset, or finish on this device.";
+  } else if(status === 429) {
     code = rawCode === 'relay_rate_limit' ? 'RELAY_RATE_LIMITED' : 'PROVIDER_RATE_LIMITED';
     hint = `${code === 'RELAY_RATE_LIMITED' ? "Podlingua's relay safety limit was reached. Requests are now paced; resume after the cooldown." : 'The provider rejected the request: rate limit or API quota. Check the account allowance and request/token limits.'} ${wait !== null ? `Wait at least ${wait} seconds before trying again. ` : ''}Choose on-device translation if the allowance is exhausted.`;
   } else if(status === 402 || status === 456 || /quota_exceeded|insufficient_quota|billing_hard_limit/.test(diagnostic)) {

@@ -55,20 +55,35 @@ test('DeepL translation requires disclosed relay consent and never fetches the b
   await expect.poll(() => relayed).toBe(3);
 });
 
-test('Mistral quota failure is visible without automatic retries or losing the publisher transcript', async ({page}) => {
+test('Mistral quota failure with a long wait is visible without automatic retries or losing the publisher transcript', async ({page}) => {
   let calls = 0;
   await page.route('https://api.mistral.ai/**', route => {
     calls++;
-    return route.fulfill({status: 429, headers: {'Access-Control-Allow-Origin': '*', 'Retry-After': '60', 'Access-Control-Expose-Headers': 'Retry-After'}, json: {error: 'fixture quota'}});
+    return route.fulfill({status: 429, headers: {'Access-Control-Allow-Origin': '*', 'Retry-After': '3600', 'Access-Control-Expose-Headers': 'Retry-After'}, json: {error: 'fixture quota'}});
   });
   await prepare(page, 'mistral');
   await page.locator('[data-act="flow-start"]').click();
   await expect(page.locator('#sheet')).toContainText('HTTP 429');
-  await expect(page.locator('#sheet')).toContainText('60 seconds');
+  await expect(page.locator('#sheet')).toContainText('3600 seconds');
   await expect(page.locator('#sheet')).toContainText('on-device translation');
   expect(calls).toBe(1);
   await page.locator('#sheet [data-act="sheet-read"]').click();
   await expect(page.locator('#transcript .seg')).toHaveCount(3);
   await expect(page.locator('#transcript .tr')).toHaveCount(0);
   expect(calls).toBe(1);
+});
+
+test('a short rate limit is waited out visibly and the translation completes on its own', async ({page}) => {
+  let calls = 0;
+  await page.route('https://api.mistral.ai/**', route => {
+    calls++;
+    if (calls === 1) return route.fulfill({status: 429, headers: {'Access-Control-Allow-Origin': '*', 'Retry-After': '2', 'Access-Control-Expose-Headers': 'Retry-After'}, json: {error: 'fixture limit'}});
+    const batch = JSON.parse(route.request().postDataJSON().messages.at(-1).content);
+    return route.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, json: {choices: [{message: {content: JSON.stringify(batch.map(t => '[en] ' + t))}}]}});
+  });
+  await prepare(page, 'mistral');
+  await page.locator('[data-act="flow-start"]').click();
+  await expect(page.locator('#sheet')).toContainText(/Mistral rate limit · continuing in \d s/);
+  await expect(page.locator('#sheet .step-done')).toHaveCount(2, {timeout: 15000});
+  expect(calls).toBe(2);
 });

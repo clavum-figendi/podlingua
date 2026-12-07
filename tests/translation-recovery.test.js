@@ -21,22 +21,51 @@ test('DeepL official endpoints require explicit relay permission before any netw
   } finally { globalThis.fetch = original; }
 });
 
-test('Mistral 429 stops after one request with quota guidance and Retry-After, without modifying the transcript', async () => {
+test('Mistral 429 with a long Retry-After stops after one request with quota guidance, without modifying the transcript', async () => {
   const original = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = async () => { calls++; return new Response('do not expose provider body', {status: 429, headers: {'Retry-After': '60'}}); };
+  globalThis.fetch = async () => { calls++; return new Response('do not expose provider body', {status: 429, headers: {'Retry-After': '3600'}}); };
   try {
-    await assert.rejects(translate(doc, {...config, provider: 'mistral'}), error => {
+    await assert.rejects(translate(doc, {...config, provider: 'mistral'}, {scheduler: {run: async (url, work) => work()}}), error => {
       assert.match(error.message, /Mistral.*429/);
-      assert.match(error.message, /60 seconds/);
+      assert.match(error.message, /3600 seconds/);
       assert.match(error.message, /quota|rate.limit/i);
       assert.match(error.message, /on.device/i);
       assert.equal(error.code, 'PROVIDER_RATE_LIMITED');
-      assert.equal(error.retryAfterSeconds, 60);
+      assert.equal(error.retryAfterSeconds, 3600);
       return true;
     });
     assert.equal(calls, 1);
     assert.equal(doc.segments[0].translation, undefined);
+  } finally { globalThis.fetch = original; }
+});
+
+test('a short 429 is waited out and the rejected batch is sent once more; accepted batches are never repeated', async () => {
+  const original = globalThis.fetch, bodies = [], waits = [], progress = [];
+  const segments = Array.from({length: 3}, (_, i) => ({start: i, end: i + 1, text: `Line ${i} `.padEnd(1500, '.')}));
+  globalThis.fetch = async (url, init) => {
+    const texts = JSON.parse(JSON.parse(init.body).messages.at(-1).content); bodies.push(texts.length);
+    if (bodies.length === 2) return new Response('{}', {status: 429, headers: {'Retry-After': '3'}});
+    return Response.json({choices: [{message: {content: JSON.stringify(texts.map(t => 'fr ' + t.slice(0, 6)))}}]});
+  };
+  try {
+    const out = await translate({language: 'en', segments}, {...config, provider: 'mistral', model: 'fixture', batchCharacters: 4000, maxOutputTokens: 1024}, {
+      scheduler: {run: async (url, work) => work()}, sleep: async ms => { waits.push(ms); }, onProgress: p => progress.push(p.status),
+    });
+    assert.deepEqual(bodies, [1, 1, 1, 1]);
+    assert.deepEqual(waits, [1000, 1000, 1000]);
+    assert.ok(progress.some(s => /rate limit · continuing in 3 s/.test(s)));
+    assert.equal(out.segments[2].translation, 'fr Line 2');
+  } finally { globalThis.fetch = original; }
+});
+
+test('daily request limits are classified and never waited out', async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return Response.json({error: {code: 429, message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 20 PerDay'}}, {status: 429}); };
+  try {
+    await assert.rejects(translate(doc, {...config, provider: 'gemini', model: 'fixture'}, {scheduler: {run: async (url, work) => work()}, sleep: async () => { throw new Error('must not wait'); }}), error => error.code === 'PROVIDER_DAILY_LIMIT' && /daily/i.test(error.message));
+    assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
 });
 

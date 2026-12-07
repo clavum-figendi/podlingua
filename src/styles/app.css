@@ -139,11 +139,13 @@ input::placeholder { color: var(--ink-3); }
 .select-icon select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 /* ---------- Language pair ---------- */
-.lang-pair { display: inline-flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
-.lang { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; color: var(--ink-2); }
-.lang select { min-height: 36px; width: auto; border: 0; background: transparent; padding: 0 6px 0 0; font-weight: 600; color: var(--ink); cursor: pointer; }
+.lang-pair { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); }
+.lang { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding-left: 10px; color: var(--ink-2); }
+.lang .i { flex: none; }
+/* Size each select to its chosen language, not the longest option, so the pair fits 390 px phones. */
+.lang select { min-height: 36px; width: auto; min-width: 0; max-width: 100%; field-sizing: content; text-overflow: ellipsis; border: 0; background: transparent; padding: 0 6px 0 0; font-weight: 600; color: var(--ink); cursor: pointer; }
 .lang.off { opacity: .4; }
-.pair-link { display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--sunken); color: var(--ink-3); }
+.pair-link { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--sunken); color: var(--ink-3); }
 .pair-link.on { background: var(--lagoon-soft); color: var(--lagoon-text); }
 .pair-link .i { width: 16px; height: 16px; }
 .hero-pair { margin: 4px auto 0; }

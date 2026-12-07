@@ -3,7 +3,8 @@ import {icon} from '../ui/icons.js';
 import {segmented, toggle, iconBtn, ring} from '../ui/parts.js';
 import {toast, ask} from '../ui/feedback.js';
 import {store, reload} from '../services/store.js';
-import {prefs, savePrefs, providers, providerOf, setProvider, getKey, setKey, LOCAL_MODELS, AUTO_MODEL} from '../services/prefs.js';
+import {prefs, savePrefs, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, LOCAL_MODELS, AUTO_MODEL} from '../services/prefs.js';
+import {BUILTIN_MODEL} from '../engines.js';
 import * as library from '../services/library.js';
 import {offline, enable as enableOffline, install} from '../services/offline.js';
 import {previewSync, applySync, pushSync} from '../services/sync.js';
@@ -41,10 +42,11 @@ function engine(kind) {
   const models = LOCAL_MODELS.filter(m => m.kind === kind);
   return html`
     ${field('Service', html`<select data-change="set-provider" data-kind="${kind}">${providers(kind).map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>`, info?.offer)}
-    ${local ? field('Model', html`<select data-change="set-engine" data-kind="${kind}" data-key="model">${kind === 'translation' ? html`<option value="${AUTO_MODEL}" ${prefs[kind].model === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>` : ''}${models.map(m => html`<option value="${m.id}" ${prefs[kind].model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`)}</select>`)
+    ${local ? field('Model', html`<select data-change="set-engine" data-kind="${kind}" data-key="model">${kind === 'translation' ? html`<option value="${AUTO_MODEL}" ${prefs[kind].model === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>${'Translator' in globalThis ? html`<option value="${BUILTIN_MODEL}" ${prefs[kind].model === BUILTIN_MODEL ? 'selected' : ''}>Browser built-in · no app download</option>` : ''}` : ''}${models.map(m => html`<option value="${m.id}" ${prefs[kind].model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`)}</select>`, kind === 'translation' && 'Translator' in globalThis ? 'Best for the pair uses Chrome\'s built-in translator when it supports the languages, otherwise an open model.' : '')
       : html`${kind === 'translation' ? providerModelControls(kind, {limits: true}) : field('Model', html`<input value="${prefs[kind].model}" data-change="set-engine" data-kind="${kind}" data-key="model" spellcheck="false">`)}
         ${field('Endpoint', html`<input type="url" value="${prefs[kind].endpoint}" data-change="set-engine" data-kind="${kind}" data-key="endpoint" spellcheck="false">`)}
-        ${field('API key', html`<input type="password" autocomplete="off" value="${getKey(kind)}" data-input="set-key" data-kind="${kind}">`, 'Kept in memory until you reload. Never saved or exported.')}
+        ${field('API key', html`<input type="password" autocomplete="off" value="${getKey(kind)}" data-input="set-key" data-kind="${kind}">`, keyRemembered(kind) ? 'Remembered in this browser for this service. Never included in backups or exports.' : 'Kept in memory until you reload. Never exported.')}
+        ${getKey(kind) ? html`<label class="check"><input type="checkbox" data-change="set-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember on this device<small class="muted"> Stored unencrypted in this site's browser storage; use a restricted, revocable key.</small></label>` : ''}
         ${p.id === 'microsoft' ? field('Region', html`<input value="${prefs[kind].region}" data-change="set-engine" data-kind="${kind}" data-key="region">`) : ''}`}
     ${kind === 'asr' ? toggle('set-diarization', prefs.diarization && !!info?.diarization, 'Label speakers', info?.diarization ? 'On by default. Separates voices, not identities. Provider add-on charges may apply.' : 'Not available with this service.') : ''}
     ${info ? html`<details class="fine"><summary>Privacy & limits</summary><p>${info.privacy}</p><p>${info.limitations}</p>${info.sources.map(src => html`<a href="${src.url}" target="_blank" rel="noopener noreferrer">${src.title}</a>`)}</details>` : ''}`;
@@ -175,6 +177,7 @@ on('change', {
   'set-provider': el => { setProvider(el.dataset.kind, el.value); if (el.value !== 'local') savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); },
   'set-engine': el => savePrefs({[el.dataset.kind]: {[el.dataset.key]: el.value.trim()}}),
   'set-diarization': el => savePrefs({diarization: el.checked}),
+  'set-remember-key': el => rememberKey(el.dataset.kind, el.checked),
   'set-offline-only': el => savePrefs({offlineOnly: el.checked}),
   'set-pref-number': el => { const v = Number(el.value); if (Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max)) savePrefs({[el.dataset.key]: v}); else toast(`Use a value from ${el.min} to ${el.max}.`, {error: true}); },
   'set-number': el => setSettings({[el.dataset.key]: Number(el.value)}),

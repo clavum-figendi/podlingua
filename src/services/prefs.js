@@ -1,12 +1,13 @@
-import {asrProviders, translationProviders} from '../engines.js';
+import {asrProviders, translationProviders, OPUS_PAIRS, localModelFor, defaultRequestInterval} from '../engines.js';
 import {getProviderInfo} from '../provider-info.js';
 
-// Non-secret preferences persist in localStorage. API keys and cloud-transfer consent never leave memory.
+// Non-secret preferences persist in localStorage. Cloud-transfer consent never leaves memory; API keys
+// stay in memory unless the user ticks "Remember on this device" for that exact service and endpoint.
 const KEY = 'podlingua-prefs-v2';
 const primary = tag => String(tag || '').toLowerCase().split('-')[0];
 const browserLanguage = primary(globalThis.navigator?.language) || 'en';
 export const LANGUAGES = ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'no', 'fi', 'pl', 'cs', 'ro', 'hu', 'el', 'tr', 'ru', 'uk', 'ar', 'he', 'fa', 'hi', 'bn', 'zh', 'ja', 'ko', 'vi', 'th', 'id', 'ms', 'ca', 'es-ES', 'es-US', 'pt-PT', 'pt-BR', 'zh-CN', 'zh-TW', 'lt', 'lv', 'et', 'sl', 'bg', 'hr', 'sk'];
-export const OPUS_PAIRS = {'en-fr': 'Xenova/opus-mt-en-fr', 'fr-en': 'Xenova/opus-mt-fr-en', 'en-de': 'Xenova/opus-mt-en-de', 'de-en': 'Xenova/opus-mt-de-en'};
+export {OPUS_PAIRS};
 export const LOCAL_MODELS = [
   {kind: 'asr', id: 'Xenova/whisper-tiny', name: 'Whisper Tiny', note: 'Fastest'},
   {kind: 'asr', id: 'Xenova/whisper-base', name: 'Whisper Base', note: 'More accurate · more memory'},
@@ -67,30 +68,48 @@ export function setProvider(kind, id) {
   const p = providers(kind).find(x => x.id === id);
   if (!p) throw new Error('Unknown provider.');
   const snapshots = {...prefs[`${kind}Presets`], [prefs[kind].provider]: providerOptions(prefs[kind])};
-  const selected = {model: id === 'local' && kind === 'translation' ? AUTO_MODEL : p.model, endpoint: p.endpoint, region: '', maxOutputTokens: 2048, batchCharacters: 6000, requestIntervalMs: id === 'mistral' ? 2500 : 1500, ...providerOptions(snapshots[id] || {}), provider: id};
+  const selected = {model: id === 'local' && kind === 'translation' ? AUTO_MODEL : p.model, endpoint: p.endpoint, region: '', maxOutputTokens: 2048, batchCharacters: 6000, requestIntervalMs: defaultRequestInterval(id), ...providerOptions(snapshots[id] || {}), provider: id};
   // Replace rather than merge provider-specific fields from the previous service.
   prefs[kind] = selected;
   savePrefs({[`${kind}Presets`]: snapshots, [kind]: selected});
 }
+const KEYS = 'podlingua-keys-v1';
+const remembered = (() => { try { const v = JSON.parse(localStorage.getItem(KEYS) || '{}'); return {asr: {...v.asr}, translation: {...v.translation}}; } catch { return {asr: {}, translation: {}}; } })();
+for (const kind of ['asr', 'translation']) for (const [scope, key] of Object.entries(remembered[kind])) if (typeof key === 'string') secrets[kind].set(scope, key);
+const storeKeys = () => { try { localStorage.setItem(KEYS, JSON.stringify(remembered)); } catch { /* Storage unavailable: keys stay session-only. */ } };
 export const getKey = (kind, config) => secrets[kind].get(secretScope(kind, config)) || '';
-export const setKey = (kind, value) => { secrets[kind].set(secretScope(kind), String(value || '')); for(const fn of listeners)fn(prefs); };
+export const keyRemembered = kind => Object.hasOwn(remembered[kind], secretScope(kind));
+export const setKey = (kind, value) => {
+  const scope = secretScope(kind), key = String(value || '');
+  secrets[kind].set(scope, key);
+  if (Object.hasOwn(remembered[kind], scope)) { if (key) remembered[kind][scope] = key; else delete remembered[kind][scope]; storeKeys(); }
+  for(const fn of listeners)fn(prefs);
+};
+/** Opt-in persistence for the current service's key (plain browser storage for this site, never in backups or exports). */
+export function rememberKey(kind, on) {
+  const scope = secretScope(kind), key = getKey(kind);
+  if (on && key) remembered[kind][scope] = key; else delete remembered[kind][scope];
+  storeKeys();
+  for(const fn of listeners)fn(prefs);
+}
 export const cloudAllowed = () => session.allowCloud;
 export const allowCloud = value => { session.allowCloud = value === true; };
 
 /** Picks the smallest on-device translation model able to serve the language pair. */
 export function resolveLocalTranslationModel(source, target, chosen = prefs.translation.model) {
   if (chosen && chosen !== AUTO_MODEL) return chosen;
-  return OPUS_PAIRS[`${primary(source)}-${primary(target)}`] || 'Xenova/m2m100_418M';
+  return localModelFor(source, target);
 }
 
 export function engineConfig(kind, overrides = {}) {
   const p = prefs[kind], source = overrides.source ?? prefs.source, target = overrides.target ?? prefs.target;
+  const autoModel = p.provider === 'local' && kind === 'translation' && (p.model || AUTO_MODEL) === AUTO_MODEL;
   const model = p.provider === 'local' && kind === 'translation' ? resolveLocalTranslationModel(source, target) : p.model;
   const config = {
     provider: p.provider, model, endpoint: p.endpoint, region: p.region, key: getKey(kind), source, target,
     maxOutputTokens: p.maxOutputTokens, batchCharacters: p.batchCharacters, requestIntervalMs: p.requestIntervalMs,
     allowCloud: session.allowCloud, allowDownload: prefs.allowDownload, offlineOnly: prefs.offlineOnly,
-    maxUploadMB: prefs.maxUploadMB, timeoutSeconds: prefs.timeoutSeconds, diarization: prefs.diarization, ...Object.fromEntries(Object.entries(overrides).filter(([,value]) => value !== undefined)),
+    maxUploadMB: prefs.maxUploadMB, timeoutSeconds: prefs.timeoutSeconds, diarization: prefs.diarization, autoModel, ...Object.fromEntries(Object.entries(overrides).filter(([,value]) => value !== undefined)),
   };
   const info = getProviderInfo(kind, config.provider);
   config.diarization = kind === 'asr' && info?.integration === 'integrated' && info?.diarization === true && config.diarization === true;

@@ -2,8 +2,9 @@
 let cached;
 const nativeFetch=globalThis.fetch?.bind(globalThis);
 const opusPairs={'Xenova/opus-mt-en-fr':['en','fr'],'Xenova/opus-mt-fr-en':['fr','en'],'Xenova/opus-mt-en-de':['en','de'],'Xenova/opus-mt-de-en':['de','en']};
-export async function executeInference(job, {pipelineFactory, onProgress = () => {}} = {}) {
-  const preparing=job.task==='prepare',asr=job.task==='asr'||(preparing&&job.kind==='asr');
+export async function executeInference(job, options = {}) {
+  const {pipelineFactory, onProgress = () => {}} = options;
+  const preparing=job.task==='prepare',detect=job.task==='detect',asr=job.task==='asr'||detect||(preparing&&job.kind==='asr');
   if (!asr && job.task !== 'translate' && !(preparing&&job.kind==='translation')) throw new Error('Unknown local task');
   if (!(asr ? ['Xenova/whisper-tiny','Xenova/whisper-base'] : ['Xenova/m2m100_418M',...Object.keys(opusPairs)]).includes(job.model)) throw new Error('Unsupported local model');
   if (!preparing && !asr && (!job.source || job.source === 'auto')) throw new Error('Local translation requires an explicit source language.');
@@ -11,9 +12,10 @@ export async function executeInference(job, {pipelineFactory, onProgress = () =>
   if(!preparing && opusPairs[job.model] && (source!==opusPairs[job.model][0]||target!==opusPairs[job.model][1]))throw new Error('Selected OPUS model does not support this language pair. Choose its matching direction or M2M100.');
   if (!preparing && asr && (!(job.pcm instanceof Float32Array) || !job.pcm.length || job.pcm.length > 30*16000)) throw new Error('Invalid local audio chunk');
   if (!preparing && !asr && (!Array.isArray(job.texts) || job.texts.length > 8 || job.texts.some(t=>typeof t !== 'string' || t.length > 4000))) throw new Error('Invalid translation batch');
-  let factory=pipelineFactory;
+  let factory=pipelineFactory,logitsTools=options.logitsTools;
   if(!factory){
     const transformers=await import('@huggingface/transformers');
+    logitsTools={LogitsProcessor:transformers.LogitsProcessor,LogitsProcessorList:transformers.LogitsProcessorList};
     transformers.env.allowLocalModels=job.offlineOnly===true;
     transformers.env.allowRemoteModels=job.offlineOnly!==true;
     globalThis.fetch=job.offlineOnly===true?(input,options)=>{const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,globalThis.location.href);if(url.origin!==globalThis.location.origin||url.pathname.startsWith('/models/'))return Promise.resolve(new Response(null,{status:404}));return nativeFetch(input,options);}:nativeFetch;
@@ -29,6 +31,7 @@ export async function executeInference(job, {pipelineFactory, onProgress = () =>
     cached = {model:job.model,factory,pipe};
   }
   if(preparing)return {ready:true,model:job.model};
+  if (detect) return detectLanguage(cached.pipe, job.pcm, logitsTools);
   if (asr) return cached.pipe(job.pcm, {return_timestamps:true,task:'transcribe',...(job.source && job.source !== 'auto' ? {language:job.source} : {})});
   const result = [];
   for(const text of job.texts){
@@ -38,6 +41,40 @@ export async function executeInference(job, {pipelineFactory, onProgress = () =>
   const texts = result.map(r=>r.translation_text);
   if (texts.length !== job.texts.length || texts.some(t=>typeof t !== 'string')) throw new Error('Invalid local translation result');
   return texts;
+}
+/**
+ * Whisper language identification: one decoder step after <|startoftranscript|>,
+ * restricted to language tokens. Transformers.js otherwise silently forces English
+ * when no language is given, which mistranscribes (or translates) other languages.
+ * Returns log-probabilities so callers can pool several excerpts.
+ */
+export async function detectLanguage(pipe, pcm, {LogitsProcessor, LogitsProcessorList}) {
+  const config = pipe.model.generation_config, langToId = config?.lang_to_id;
+  if (!langToId || !Object.keys(langToId).length) throw new Error('This model cannot identify languages. Choose the spoken language.');
+  const entries = Object.entries(langToId).map(([token, id]) => [token.slice(2, -2), Number(id)]);
+  const scores = {};
+  class LanguageOnly extends LogitsProcessor {
+    _call(inputIds, logits) {
+      const data = logits[0].data;
+      let max = -Infinity;
+      for (const [, id] of entries) if (data[id] > max) max = data[id];
+      let sum = 0;
+      for (const [, id] of entries) sum += Math.exp(data[id] - max);
+      const norm = max + Math.log(sum);
+      for (const [code, id] of entries) scores[code] = data[id] - norm;
+      const keep = new Float32Array(entries.length);
+      entries.forEach(([, id], i) => { keep[i] = data[id]; });
+      data.fill(-Infinity);
+      entries.forEach(([, id], i) => { data[id] = keep[i]; });
+      return logits;
+    }
+  }
+  const processors = new LogitsProcessorList();
+  processors.push(new LanguageOnly());
+  const {input_features} = await pipe.processor(pcm);
+  await pipe.model.generate({inputs: input_features, decoder_input_ids: [Number(config.decoder_start_token_id)], max_new_tokens: 1, logits_processor: processors});
+  if (!Object.keys(scores).length) throw new Error('Language identification returned no scores.');
+  return {scores};
 }
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typeof document === 'undefined') {
   self.onmessage = async ({data:{id,job}}) => {

@@ -16,7 +16,7 @@ test('provider rejection bodies are consumed and expose safe model/key/payload d
     ]) {
       let response;
       globalThis.fetch = async () => (response = Response.json(body, {status}));
-      await assert.rejects(translate(doc, {...config, provider, allowTranslationRelay: true}), error => {
+      await assert.rejects(translate(doc, {...config, provider, allowTranslationRelay: true}, {rateLimitWaits: 0}), error => {
         assert.equal(error.code, code);
         assert.equal(error.status, status);
         assert.match(error.message, message);
@@ -31,7 +31,8 @@ test('provider rejection bodies are consumed and expose safe model/key/payload d
 test('a failed translation reports a resumable checkpoint and retry sends only the missing batches', async () => {
   const original = globalThis.fetch;
   let calls = 0, checkpoint;
-  const long = {language: 'en', segments: Array.from({length: 10}, (_, i) => ({start: i, end: i + 1, text: 'Line ' + i}))};
+  const long = {language: 'en', segments: Array.from({length: 10}, (_, i) => ({start: i, end: i + 1, text: `Line ${i} `.padEnd(1000, '.')}))};
+  const budget = {...config, provider: 'openai', batchCharacters: 4000};
   globalThis.fetch = async (url, init) => {
     calls++;
     if(calls === 2) return Response.json({error: {code: 'service_unavailable'}}, {status: 503});
@@ -39,11 +40,11 @@ test('a failed translation reports a resumable checkpoint and retry sends only t
     return Response.json({choices: [{message: {content: JSON.stringify(texts.map(t => '[fr] ' + t))}}]});
   };
   try {
-    await assert.rejects(translate(long, {...config, provider: 'openai'}, {onCheckpoint: value => { checkpoint = value; }}), /503/);
-    assert.equal(checkpoint.translations.length, 8);
-    const result = await translate(long, {...config, provider: 'openai'}, {resume: checkpoint});
-    assert.equal(calls, 3);
-    assert.equal(result.segments[9].translation, '[fr] Line 9');
+    await assert.rejects(translate(long, budget, {onCheckpoint: value => { checkpoint = value; }}), /503/);
+    assert.equal(checkpoint.translations.length, 4);
+    const result = await translate(long, budget, {resume: checkpoint});
+    assert.equal(calls, 4);
+    assert.equal(result.segments[9].translation, '[fr] ' + long.segments[9].text);
     assert.equal(long.segments[0].translation, undefined);
   } finally { globalThis.fetch = original; }
 });
