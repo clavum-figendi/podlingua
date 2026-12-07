@@ -3,7 +3,7 @@
 // POST /text  {url}: a feed, transcript or chapters file from any public HTTPS host, accepted only
 //                    when the body is XML, JSON, WebVTT or SRT. No cookies, keys or caller headers
 //                    are forwarded; redirects are revalidated hop by hop; nothing is stored.
-const ORIGIN = 'https://clavum-figendi.github.io', MAX = 200 * 1024 * 1024, MAX_TEXT = 16 * 1024 * 1024, VERSION = 'cf-2';
+const ORIGIN = 'https://clavum-figendi.github.io', MAX = 200 * 1024 * 1024, MAX_TEXT = 32 * 1024 * 1024, VERSION = 'cf-3';
 // Podcast hosting CDNs, tracking/measurement redirectors and public broadcasters' audio hosts.
 export const AUDIO_HOSTS = [
   'podigee-cdn.net', 'libsyn.com', 'libsynpro.com', 'megaphone.fm', 'simplecastaudio.com', 'simplecast.com', 'buzzsprout.com',
@@ -12,6 +12,7 @@ export const AUDIO_HOSTS = [
   'castos.com', 'fireside.fm', 'rss.com', 'podomatic.com', 'pinecast.com', 'whooshkaa.com', 'zencastr.com', 'podcloud.fr', 'castbox.fm',
   'podtrac.com', 'pdst.fm', 'chrt.fm', 'chtbl.com', 'pscrb.fm', 'mgln.ai', 'arttrk.com', 'claritaspod.com', 'swap.fm', 'adswizz.com',
   'podscribe.com', 'pfx.vpixl.com', 'injector.simplecastaudio.com', 'dts.podtrac.com', 'tracking.feedpress.it', 'feedpress.me',
+  'op3.dev', 'byspotify.com',
   'npr.org', 'bbci.co.uk', 'bbc.co.uk', 'radiofrance.fr', 'radiofrance-podcast.net', 'srf.ch', 'rts.ch', 'rsi.ch', 'wdr.de', 'br.de',
   'ndr.de', 'swr.de', 'hr.de', 'mdr.de', 'deutschlandradio.de', 'ardmediathek.de', 'orf.at', 'cbc.ca', 'abc.net.au', 'rnz.co.nz',
   'rtve.es', 'rai.it', 'nporadio.nl', 'dr.dk', 'nrk.no', 'sverigesradio.se', 'yle.fi', 'rte.ie',
@@ -79,7 +80,9 @@ async function audio(url, fetcher, control, clean) {
 }
 async function text(url, fetcher, control) {
   const upstream = await follow(url, relayTextURL, 'application/rss+xml,application/atom+xml,application/xml,text/xml,application/json,text/vtt,*/*;q=0.1', fetcher, control.signal);
-  if (upstream.status !== 200 || !upstream.body || Number(upstream.headers.get('Content-Length')) > MAX_TEXT) { await upstream.body?.cancel().catch(() => {}); throw Error('text_' + upstream.status); }
+  if (upstream.status !== 200 || !upstream.body) { await upstream.body?.cancel().catch(() => {}); throw Error('text_' + upstream.status); }
+  // A declared length over the cap is a size refusal, not a server error: report text_size so the client can say so.
+  if (Number(upstream.headers.get('Content-Length')) > MAX_TEXT) { await upstream.body.cancel().catch(() => {}); throw Error('text_size'); }
   const reader = upstream.body.getReader(), chunks = []; let total = 0;
   try { for (;;) { const {done, value} = await reader.read(); if (done) break; total += value.byteLength; if (total > MAX_TEXT) throw Error('text_size'); chunks.push(value); } }
   finally { await reader.cancel().catch(() => {}); }

@@ -8,8 +8,8 @@ const textReq=url=>new Request('https://relay.test/text',{method:'POST',headers:
 const limiter={TEXT_RATE_LIMITER:{limit:async()=>({success:true})}};
 test('relay accepts podcast CDNs and tracking prefixes by exact host or subdomain only',async()=>{
   const {relayAudioURL}=await import('../server/cloudflare-relay.mjs');
-  for(const ok of ['https://traffic.megaphone.fm/ABC.mp3','https://dts.podtrac.com/redirect.mp3/x.com/a.mp3','https://anchor.fm/s/1/podcast/play/2/https%3A%2F%2Fx.m4a','https://ondemand.npr.org/a.mp3'])assert.equal(relayAudioURL(ok),ok);
-  for(const bad of ['https://megaphone.fm.evil.test/a.mp3','https://evilmegaphone.fm/a.mp3','http://traffic.megaphone.fm/a.mp3','https://traffic.megaphone.fm:8443/a.mp3'])assert.throws(()=>relayAudioURL(bad));
+  for(const ok of ['https://traffic.megaphone.fm/ABC.mp3','https://dts.podtrac.com/redirect.mp3/x.com/a.mp3','https://anchor.fm/s/1/podcast/play/2/https%3A%2F%2Fx.m4a','https://ondemand.npr.org/a.mp3','https://op3.dev/e/www.buzzsprout.com/1/ep.mp3','https://prfx.byspotify.com/e/play.podtrac.com/npr-1/a.mp3'])assert.equal(relayAudioURL(ok),ok);
+  for(const bad of ['https://megaphone.fm.evil.test/a.mp3','https://evilmegaphone.fm/a.mp3','http://traffic.megaphone.fm/a.mp3','https://traffic.megaphone.fm:8443/a.mp3','https://op3.dev.evil.test/e/a.mp3','https://notbyspotify.com/a.mp3'])assert.throws(()=>relayAudioURL(bad));
 });
 test('text relay returns feeds and transcripts, refuses other content, private hosts and token URLs',async()=>{
   let seen;const fetcher=async(url,options)=>{seen=options;return new Response('﻿  <?xml version="1.0"?><rss/>',{headers:{'Content-Type':'text/html; charset=utf-8'}});};
@@ -22,6 +22,14 @@ test('text relay returns feeds and transcripts, refuses other content, private h
   assert.equal((await handle(textReq('https://feeds.example.org/f'),limiter,async()=>new Response(null,{status:302,headers:{Location:'https://127.0.0.1/x'}}))).status,502);
   assert.equal((await handle(textReq('https://feeds.example.org/f'),{},fetcher)).status,503,'missing limiter fails closed');
   assert.equal((await handle(textReq('https://feeds.example.org/f'),{TEXT_RATE_LIMITER:{limit:async()=>({success:false})}},fetcher)).status,429);
-  const big=new Uint8Array(16*1024*1024+1);big.set(new TextEncoder().encode('<rss>'));
-  assert.equal((await handle(textReq('https://feeds.example.org/big.xml'),limiter,async()=>new Response(big))).status,502);
+  // A 20 MB feed (simplecast/art19) fits; only bodies above the 32 MiB cap are refused, and say why.
+  const feed20=new Uint8Array(20*1024*1024);feed20.set(new TextEncoder().encode('<rss>'));
+  const bigFeed=await handle(textReq('https://feeds.example.org/20mb.xml'),limiter,async()=>new Response(feed20));
+  assert.equal(bigFeed.status,200,'20 MiB feed is within the cap');
+  const big=new Uint8Array(32*1024*1024+1);big.set(new TextEncoder().encode('<rss>'));
+  const over=await handle(textReq('https://feeds.example.org/big.xml'),limiter,async()=>new Response(big));
+  assert.equal(over.status,502);
+  assert.equal((await over.json()).error,'text_unavailable_text_size','oversize is reported as a size refusal, not a server error');
+  const declared=await handle(textReq('https://feeds.example.org/declared.xml'),limiter,async()=>new Response('<rss/>',{headers:{'Content-Length':String(40*1024*1024)}}));
+  assert.equal((await declared.json()).error,'text_unavailable_text_size','declared oversize is refused before reading the body');
 });

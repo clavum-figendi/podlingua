@@ -84,3 +84,14 @@ test('blocked feeds use the relay only with permission, never for tokenized, pro
  assert.equal(relayed.length,1);
  await assert.rejects(api.fetchFeed('https://example.org/f',{fetchFn:blocked,relay:true,relayFetch:async()=>new Response('{}',{status:404})}),/does not fetch feeds yet/);
 });
+
+test('relay text carries feeds up to the 32 MiB cap and explains the cap when exceeded',async()=>{
+ const {fetchRelayText}=await import('../src/relay-client.js');
+ const blocked=async()=>{throw new TypeError('Failed to fetch');};
+ const big='x'.repeat(20*1024*1024);
+ const relayFetch=async()=>new Response(big,{headers:{'Content-Type':'application/xml'}});
+ const out=await api.fetchResource('https://feeds.example.org/big.xml',{fetchFn:blocked,relay:true,relayFetch});
+ assert.equal(out.status,200);
+ assert.equal((await out.arrayBuffer()).byteLength,20*1024*1024,'a 20 MB feed passes the relay');
+ await assert.rejects(fetchRelayText('https://feeds.example.org/huge.xml',{fetchFn:async()=>new Response(JSON.stringify({error:'text_unavailable_text_size'}),{status:502})}),/32 MB limit/);
+});

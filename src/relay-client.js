@@ -8,7 +8,7 @@ export const supportsTextRelay = value => allowed(relayTextURL, value);
 export const relayRequest = (endpoint, url, signal, fetchFn = fetch) => fetchFn(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url}), signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store'});
 
 /** Fetches a feed, transcript or chapters file through the relay; resolves to a buffered Response. */
-export async function fetchRelayText(url, {signal, fetchFn = fetch, endpoint = TEXT_RELAY_ENDPOINT, maxBytes = 16 * 1024 * 1024} = {}) {
+export async function fetchRelayText(url, {signal, fetchFn = fetch, endpoint = TEXT_RELAY_ENDPOINT, maxBytes = 32 * 1024 * 1024} = {}) {
   if (!supportsTextRelay(url)) throw Object.assign(new Error('This address cannot use the Podlingua relay (private, local or tokenized link).'), {code: 'RELAY_UNSUPPORTED'});
   let response;
   try { response = await relayRequest(endpoint, url, signal, fetchFn); }
@@ -17,6 +17,7 @@ export async function fetchRelayText(url, {signal, fetchFn = fetch, endpoint = T
   if (response.status === 404) throw new Error('The Podlingua relay does not fetch feeds yet. Import the feed file or use your own proxy.');
   if (!response.ok) {
     const {error = ''} = await response.json().catch(() => ({}));
+    if (/text_size/.test(error)) throw new Error('That feed or transcript is larger than the relay’s 32 MB limit. Import it as a file instead.');
     throw new Error(/text_format/.test(error) ? 'That address did not return a podcast feed or transcript.' : `The podcast server refused the relay (${/text_(\d{3})/.exec(error)?.[1] || 'HTTP ' + response.status}).`);
   }
   if (Number(response.headers.get('content-length')) > maxBytes) throw new Error('Response exceeds the size limit.');

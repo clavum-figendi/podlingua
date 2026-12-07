@@ -7,7 +7,7 @@ export async function fetchResource(url,options={}) {
  catch(error){
   // Many podcast hosts send no CORS headers. With the user's relay permission, fetch public, uncredentialed text through it.
   if(error.code!=='FEED_NETWORK_BLOCKED'||options.relay!==true||options.proxy||hasFeedCredentials(url)||!supportsTextRelay(url))throw error;
-  return fetchRelayText(url,{signal:options.signal,maxBytes:Math.min(options.maxBytes??MAX_XML,16*1024*1024),fetchFn:options.relayFetch});
+  return fetchRelayText(url,{signal:options.signal,maxBytes:Math.min(options.maxBytes??MAX_XML,MAX_XML),fetchFn:options.relayFetch});
  }
 }
 async function directResource(url,{signal,proxy='',allowProxy=false,timeoutSeconds=30,fetchFn=authenticatedFetch,maxBytes=MAX_XML}={}) {
