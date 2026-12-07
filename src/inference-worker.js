@@ -1,9 +1,18 @@
 // A dedicated worker keeps inference off the UI thread; terminate it to cancel.
 let cached;
 const nativeFetch=globalThis.fetch?.bind(globalThis);
+const WASM={device:'wasm',dtype:'q8'};
+/**
+ * Whisper on the GPU where the browser offers WebGPU (several times faster than single-threaded
+ * WebAssembly): half precision when the adapter supports shader-f16, otherwise fp32 encoder + q4 decoder.
+ */
+export async function gpuPlan(gpu=globalThis.navigator?.gpu){
+  try{const adapter=await gpu?.requestAdapter?.();if(!adapter)return null;return {device:'webgpu',dtype:adapter.features?.has?.('shader-f16')?{encoder_model:'fp16',decoder_model_merged:'fp16'}:{encoder_model:'fp32',decoder_model_merged:'q4'}};}
+  catch{return null;}
+}
 const opusPairs={'Xenova/opus-mt-en-fr':['en','fr'],'Xenova/opus-mt-fr-en':['fr','en'],'Xenova/opus-mt-en-de':['en','de'],'Xenova/opus-mt-de-en':['de','en']};
 export async function executeInference(job, options = {}) {
-  const {pipelineFactory, onProgress = () => {}} = options;
+  const {pipelineFactory, onProgress = () => {}, gpu} = options;
   const preparing=job.task==='prepare',detect=job.task==='detect',asr=job.task==='asr'||detect||(preparing&&job.kind==='asr');
   if (!asr && job.task !== 'translate' && !(preparing&&job.kind==='translation')) throw new Error('Unknown local task');
   if (!(asr ? ['Xenova/whisper-tiny','Xenova/whisper-base'] : ['Xenova/m2m100_418M',...Object.keys(opusPairs)]).includes(job.model)) throw new Error('Unsupported local model');
@@ -20,19 +29,28 @@ export async function executeInference(job, options = {}) {
     transformers.env.allowRemoteModels=job.offlineOnly!==true;
     globalThis.fetch=job.offlineOnly===true?(input,options)=>{const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,globalThis.location.href);if(url.origin!==globalThis.location.origin||url.pathname.startsWith('/models/'))return Promise.resolve(new Response(null,{status:404}));return nativeFetch(input,options);}:nativeFetch;
     transformers.env.cacheKey='podlingua-models-v1';
-    transformers.env.backends.onnx.wasm.numThreads=1;
+    // Threads need cross-origin isolation (SharedArrayBuffer), which GitHub Pages cannot enable; use them where available.
+    transformers.env.backends.onnx.wasm.numThreads=globalThis.crossOriginIsolated?Math.max(1,Math.min(4,(globalThis.navigator?.hardwareConcurrency||2)-1)):1;
     transformers.env.backends.onnx.wasm.proxy=false;
     factory=transformers.pipeline;
   }
   const task = asr ? 'automatic-speech-recognition' : 'translation';
+  const load = async plans => {
+    await cached?.pipe?.dispose?.();cached=undefined;
+    for(const [index,plan] of plans.entries()){
+      try{cached={model:job.model,factory,device:plan.device,pipe:await factory(task, job.model, {...plan,local_files_only:job.offlineOnly===true,progress_callback:onProgress})};return;}
+      catch(error){if(index===plans.length-1)throw error;}
+    }
+  };
   if (!cached || cached.model !== job.model || cached.factory !== factory) {
-    await cached?.pipe?.dispose?.();
-    const pipe = await factory(task, job.model, {device:'wasm',dtype:'q8',local_files_only:job.offlineOnly===true,progress_callback:onProgress});
-    cached = {model:job.model,factory,pipe};
+    // GPU weights may be missing offline (the library verified the WebAssembly ones) or the GPU may refuse: fall back.
+    const gpuFirst = asr ? (gpu !== undefined ? gpu : pipelineFactory ? null : await gpuPlan()) : null;
+    await load(gpuFirst ? [gpuFirst, WASM] : [WASM]);
   }
-  if(preparing)return {ready:true,model:job.model};
-  if (detect) return detectLanguage(cached.pipe, job.pcm, logitsTools);
-  if (asr) return cached.pipe(job.pcm, {return_timestamps:true,task:'transcribe',...(job.source && job.source !== 'auto' ? {language:job.source} : {})});
+  if(preparing)return {ready:true,model:job.model,device:cached.device};
+  const run = async fn => { try { return await fn(cached.pipe); } catch (error) { if (cached.device !== 'webgpu') throw error; await load([WASM]); return fn(cached.pipe); } };
+  if (detect) return run(pipe => detectLanguage(pipe, job.pcm, logitsTools));
+  if (asr) return run(pipe => pipe(job.pcm, {return_timestamps:true,task:'transcribe',...(job.source && job.source !== 'auto' ? {language:job.source} : {})}));
   const result = [];
   for(const text of job.texts){
     const item=await cached.pipe(text, {...(opusPairs[job.model]?{}:{src_lang:source,tgt_lang:target}),max_new_tokens:512});

@@ -8,7 +8,7 @@ import {toast, refreshSheet, sheetOpen} from './ui/feedback.js';
 import {store, onStore, reload, coverOf, showTitle} from './services/store.js';
 import {onPrefs, prefs, setProvider, setKey} from './services/prefs.js';
 import {completeOpenRouterSignIn} from './services/openrouter-auth.js';
-import {onJobs, jobs, setBlockedHandler} from './services/jobs.js';
+import {onJobs, jobs, setBlockedHandler, restoreJobs, busy} from './services/jobs.js';
 import {media, player, onPlayer, onTick, load, toggle, skipBy, current} from './services/player.js';
 import * as library from './services/library.js';
 import {onOffline} from './services/offline.js';
@@ -34,6 +34,7 @@ document.querySelector('#app').innerHTML = String(html`
       <a class="rail-link rail-settings" href="#/settings" data-route="settings">${icon('settings')}<span>Settings</span></a>
     </nav>
     <main id="view" tabindex="-1"></main>
+    <p class="busy-note" id="busy-note" role="status" hidden>${icon('info')}<span>Keep Podlingua open while it works — closing the tab pauses it (progress is kept).</span></p>
     <div id="player"></div>
   </div>
   <div id="media-dock"></div>`);
@@ -59,12 +60,26 @@ function render() {
     for (const a of document.querySelectorAll('[data-route]')) a.toggleAttribute('aria-current', a.dataset.route === route.name || (route.name === 'show' && a.dataset.route === 'library') || (route.name === 'preview' && a.dataset.route === 'discover'));
     const activity = document.querySelector('.rail-activity'), active = jobs.some(j => j.status === 'running' || j.status === 'queued');
     activity.hidden = !jobs.length; activity.classList.toggle('busy', active);
+    document.querySelector('#busy-note').hidden = !active;
+    keepAwake(active);
     document.body.classList.toggle('route-play', route.name === 'play');
     document.body.classList.toggle('has-video', player.hasVideo);
     document.documentElement.dataset.theme = store.state.settings.theme || 'system';
     if (sheetOpen()) refreshSheet();
   });
 }
+
+// Browsers pause timers and network work in background or sleeping tabs: hold a screen wake lock while jobs run.
+let wakeLock = null, wantAwake = false;
+async function keepAwake(on) {
+  wantAwake = on;
+  try {
+    if (on && !wakeLock && document.visibilityState === 'visible' && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    else if (!on && wakeLock) { const lock = wakeLock; wakeLock = null; await lock.release(); }
+  } catch { wakeLock = null; /* Denied (battery saver, unsupported): the note still asks to keep the tab open. */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantAwake) keepAwake(true); });
+window.addEventListener('beforeunload', event => { if (busy()) { event.preventDefault(); event.returnValue = ''; } });
 
 function navigate() {
   const next = parse();
@@ -140,6 +155,7 @@ window.addEventListener('hashchange', navigate);
 window.addEventListener('podlingua:render', render);
 library.startAutomation(error => toast(error.message, {error: true}));
 await reload().catch(error => toast(error.message, {error: true}));
+restoreJobs().catch(() => {});
 if (store.state.lastEpisodeId && store.byId.has(store.state.lastEpisodeId)) load(store.state.lastEpisodeId).catch(() => {});
 navigate();
 completeOpenRouterSignIn().then(result => {

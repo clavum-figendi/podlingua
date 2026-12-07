@@ -4,12 +4,24 @@ import {getEpisode, saveEpisode} from '../storage.js';
 import {download, publisherTranscript} from './library.js';
 import {put} from './store.js';
 import {prefs, getKey} from './prefs.js';
+import {loadJobs, saveJobs} from './job-store.js';
 
 /** Sequential background work: download → transcript → translation, one step at a time. */
 export const jobs = [];
 const listeners = new Set();
 export const onJobs = fn => (listeners.add(fn), () => listeners.delete(fn));
-const emit = () => { for (const fn of listeners) fn(jobs); };
+let saveTimer = 0;
+// Throttled: checkpoints change after every batch, but a write every couple of seconds is enough to survive a reload.
+const persist = () => { if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = 0; saveJobs(jobs); }, 1500); };
+const emit = () => { persist(); for (const fn of listeners) fn(jobs); };
+/** Restores the previous session's activity (interrupted work as resumable errors). */
+export async function restoreJobs() {
+  const restored = await loadJobs();
+  if (!restored.length) return;
+  const known = new Set(jobs.map(j => j.id));
+  jobs.unshift(...restored.filter(j => !known.has(j.id)));
+  emit();
+}
 let running = null, blockedHandler = () => {};
 export const setBlockedHandler = fn => { blockedHandler = fn; };
 

@@ -45,7 +45,7 @@ function engine(kind) {
     ${local ? field('Model', html`<select data-change="set-engine" data-kind="${kind}" data-key="model">${kind === 'translation' ? html`<option value="${AUTO_MODEL}" ${prefs[kind].model === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>${'Translator' in globalThis ? html`<option value="${BUILTIN_MODEL}" ${prefs[kind].model === BUILTIN_MODEL ? 'selected' : ''}>Browser built-in · no app download</option>` : ''}` : ''}${models.map(m => html`<option value="${m.id}" ${prefs[kind].model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`)}</select>`, kind === 'translation' && 'Translator' in globalThis ? 'Best for the pair uses Chrome\'s built-in translator when it supports the languages, otherwise an open model.' : '')
       : html`${kind === 'translation' ? providerModelControls(kind, {limits: true}) : field('Model', html`<input value="${prefs[kind].model}" data-change="set-engine" data-kind="${kind}" data-key="model" spellcheck="false">`)}
         ${field('Endpoint', html`<input type="url" value="${prefs[kind].endpoint}" data-change="set-engine" data-kind="${kind}" data-key="endpoint" spellcheck="false">`)}
-        ${field('API key', html`<input type="password" autocomplete="off" value="${getKey(kind)}" data-input="set-key" data-kind="${kind}">`, keyRemembered(kind) ? 'Remembered in this browser for this service. Never included in backups or exports.' : 'Kept in memory until you reload. Never exported.')}
+        ${p.id === 'puter' ? html`<p class="hint">No key: Puter asks you to sign in when you start.</p>` : field('API key', html`<input type="password" autocomplete="off" value="${getKey(kind)}" data-input="set-key" data-kind="${kind}">`, keyRemembered(kind) ? 'Remembered in this browser for this service. Never included in backups or exports.' : 'Kept in memory until you reload. Never exported.')}
         ${getKey(kind) ? html`<label class="check"><input type="checkbox" data-change="set-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember on this device<small class="muted"> Stored unencrypted in this site's browser storage; use a restricted, revocable key.</small></label>` : ''}
         ${p.id === 'microsoft' ? field('Region', html`<input value="${prefs[kind].region}" data-change="set-engine" data-kind="${kind}" data-key="region">`) : ''}`}
     ${kind === 'asr' ? toggle('set-diarization', prefs.diarization && !!info?.diarization, 'Label speakers', info?.diarization ? 'On by default. Separates voices, not identities. Provider add-on charges may apply.' : 'Not available with this service.') : ''}
@@ -66,7 +66,7 @@ function modelList() {
 }
 
 function guide() {
-  const filters = {all: () => true, free: p => ['free-tier', 'trial-credit', 'keyless-free', 'local-free'].includes(p.offerType), keyless: p => p.keyRequired === false, speakers: p => p.diarization};
+  const filters = {all: () => true, free: p => ['free-tier', 'trial-credit', 'keyless-free', 'local-free', 'user-pays'].includes(p.offerType), keyless: p => p.keyRequired === false, speakers: p => p.diarization};
   return html`<div class="chips">${[['all', 'All'], ['free', 'Free / trial'], ['keyless', 'No key'], ['speakers', 'Speakers']].map(([id, label]) => html`<button type="button" class="chip ${ui.guide === id ? 'on' : ''}" data-act="guide-filter" data-id="${id}">${label}</button>`)}</div>
     <div class="guide">${providerInfo.filter(filters[ui.guide]).map(p => html`<article class="guide-card">
       <header>${icon(p.hosting === 'browser-offline' ? 'device' : 'cloud')}<strong>${p.name}</strong><span class="chip static">${p.kind === 'asr' ? 'Speech' : 'Text'}</span></header>
@@ -95,6 +95,7 @@ function render() {
       <div class="set-row">${icon('forward')}<span class="grow">Skip forward</span><select data-change="set-number" data-key="skipForward" aria-label="Skip forward seconds">${[10, 15, 30, 45, 60, 90].map(v => html`<option value="${v}" ${(st.skipForward ?? 30) === v ? 'selected' : ''}>${v} s</option>`)}</select></div>
       ${toggle('set-flag-followQueue', st.followQueue !== false, 'Play the queue continuously')}
       ${toggle('set-flag-rememberPosition', st.rememberPosition !== false, 'Resume where I left off')}
+      ${toggle('set-flag-relayFallback', st.relayFallback === true, 'Use the Podlingua relay for blocked podcasts', 'Many podcast servers block browsers. Only the feed or audio address passes through Podlingua’s Cloudflare relay (never keys, private feeds or your library); nothing is stored.')}
     </section>
 
     <section class="card-group">
@@ -173,7 +174,7 @@ on('change', {
   'set-source': el => savePrefs({source: el.value}),
   'set-target': el => savePrefs({target: el.value}),
   'set-mode-asr': el => setProvider('asr', el.value === 'local' ? 'local' : prefs.asrHosted || 'groq'),
-  'set-mode-translation': el => setProvider('translation', el.value === 'local' ? 'local' : prefs.translationHosted || 'deepl'),
+  'set-mode-translation': el => setProvider('translation', el.value === 'local' ? 'local' : prefs.translationHosted || 'openrouter'),
   'set-provider': el => { setProvider(el.dataset.kind, el.value); if (el.value !== 'local') savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); },
   'set-engine': el => savePrefs({[el.dataset.kind]: {[el.dataset.key]: el.value.trim()}}),
   'set-diarization': el => savePrefs({diarization: el.checked}),
@@ -181,7 +182,7 @@ on('change', {
   'set-offline-only': el => savePrefs({offlineOnly: el.checked}),
   'set-pref-number': el => { const v = Number(el.value); if (Number.isFinite(v) && v >= Number(el.min) && v <= Number(el.max)) savePrefs({[el.dataset.key]: v}); else toast(`Use a value from ${el.min} to ${el.max}.`, {error: true}); },
   'set-number': el => setSettings({[el.dataset.key]: Number(el.value)}),
-  ...Object.fromEntries(['followQueue', 'rememberPosition', 'autoDownload', 'enqueueDownloaded', 'autoDeletePlayed', 'skipCompleted', 'includeExplicit'].map(key => [`set-flag-${key}`, el => setSettings({[key]: el.checked})])),
+  ...Object.fromEntries(['followQueue', 'rememberPosition', 'relayFallback', 'autoDownload', 'enqueueDownloaded', 'autoDeletePlayed', 'skipCompleted', 'includeExplicit'].map(key => [`set-flag-${key}`, el => setSettings({[key]: el.checked})])),
   'queue-locked': el => queuePref({queueLocked: el.checked}),
   'queue-sorted': el => queuePref({queueKeepSorted: el.checked}),
   'queue-sort': el => queuePref({queueSort: el.value}),

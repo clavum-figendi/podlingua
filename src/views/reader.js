@@ -213,12 +213,14 @@ document.addEventListener('click', e => {
   if (!doc || !pane) return;
   const s = doc.segments[Number(seg.dataset.i)], fromSource = w.dataset.side === 'src';
   const source = fromSource ? (unknown(doc.language) ? prefs.source : doc.language) : doc.targetLanguage;
-  const target = fromSource ? doc.targetLanguage || prefs.target : (unknown(doc.language) ? prefs.source : doc.language);
+  // Reverse lookups need the spoken language; with "Detect" and no detected language there is none to translate into.
+  const target = fromSource ? doc.targetLanguage || prefs.target : (unknown(doc.language) ? (unknown(prefs.source) ? '' : prefs.source) : doc.language);
   const rect = w.getBoundingClientRect(), box = pane.getBoundingClientRect();
   ui.lookup = {word: w.textContent.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '') || w.textContent, source, target, result: null, at: w.dataset.s ? Number(w.dataset.s) : s.start,
     top: rect.bottom - box.top + pane.scrollTop + 8, left: Math.max(8, Math.min(box.width - 280, rect.left - box.left - 20))};
+  if (!target) ui.lookup.result = 'Choose the spoken language (Settings › Languages) to look up translated words.';
   window.dispatchEvent(new Event('podlingua:render'));
-  runLookup();
+  if (target) runLookup();
 });
 
 /* ---------- Small sheets ---------- */

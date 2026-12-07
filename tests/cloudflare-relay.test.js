@@ -1,5 +1,27 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {handle} from '../server/cloudflare-relay.mjs';
 const origin='https://clavum-figendi.github.io';
-test('worker rejects foreign origin, oversized audio and excessive redirects',async()=>{const foreign=new Request('https://relay.test/fetch',{method:'POST',headers:{Origin:'https://evil.test'}});assert.equal((await handle(foreign)).status,403);assert.equal((await handle(req(),{},async()=>new Response('a',{headers:{'Content-Type':'audio/mpeg','Content-Length':String(101*1024*1024)}}))).status,502);let hops=0;assert.equal((await handle(req(),{},async()=>{hops++;return new Response(null,{status:302,headers:{Location:'https://audio.podigee-cdn.net/next.mp3'}});})).status,502);assert.equal(hops,6);});
+test('worker rejects foreign origin, oversized audio and excessive redirects',async()=>{const foreign=new Request('https://relay.test/fetch',{method:'POST',headers:{Origin:'https://evil.test'}});assert.equal((await handle(foreign)).status,403);assert.equal((await handle(req(),{},async()=>new Response('a',{headers:{'Content-Type':'audio/mpeg','Content-Length':String(201*1024*1024)}}))).status,502);let hops=0;assert.equal((await handle(req(),{},async()=>{hops++;return new Response(null,{status:302,headers:{Location:'https://audio.podigee-cdn.net/next.mp3'}});})).status,502);assert.equal(hops,6);});
 test('worker rate limit denies before fetching and CORS preflight allows no credentials',async()=>{let calls=0;const r=await handle(req(),{RATE_LIMITER:{limit:async()=>({success:false})}},()=>{calls++;});assert.equal(r.status,429);assert.equal(calls,0);const p=await handle(new Request('https://relay.test/fetch',{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}}));assert.equal(p.status,204);assert.equal(p.headers.get('Access-Control-Allow-Credentials'),null);});const req=(url='https://audio.podigee-cdn.net/test.mp3')=>new Request('https://relay.test/fetch',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({url})});
 test('worker streams allowlisted audio, omits caller secrets and rejects forbidden redirects',async()=>{let calls=0;const fetcher=async(url,options)=>{calls++;assert.equal(options.redirect,'manual');assert.equal(options.headers.Authorization,undefined);return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/mpeg','Content-Length':'3'}});};const out=await handle(req(),{},fetcher);assert.equal(out.status,200);assert.equal((await out.arrayBuffer()).byteLength,3);assert.equal(out.headers.get('Access-Control-Allow-Origin'),origin);assert.equal(calls,1);assert.equal((await handle(req('https://127.0.0.1/x.mp3'),{},fetcher)).status,400);assert.equal(calls,1);assert.equal((await handle(req(),{},async()=>new Response(null,{status:302,headers:{Location:'https://evil.test/x.mp3'}}))).status,502);});
+
+const textReq=url=>new Request('https://relay.test/text',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({url})});
+const limiter={TEXT_RATE_LIMITER:{limit:async()=>({success:true})}};
+test('relay accepts podcast CDNs and tracking prefixes by exact host or subdomain only',async()=>{
+  const {relayAudioURL}=await import('../server/cloudflare-relay.mjs');
+  for(const ok of ['https://traffic.megaphone.fm/ABC.mp3','https://dts.podtrac.com/redirect.mp3/x.com/a.mp3','https://anchor.fm/s/1/podcast/play/2/https%3A%2F%2Fx.m4a','https://ondemand.npr.org/a.mp3'])assert.equal(relayAudioURL(ok),ok);
+  for(const bad of ['https://megaphone.fm.evil.test/a.mp3','https://evilmegaphone.fm/a.mp3','http://traffic.megaphone.fm/a.mp3','https://traffic.megaphone.fm:8443/a.mp3'])assert.throws(()=>relayAudioURL(bad));
+});
+test('text relay returns feeds and transcripts, refuses other content, private hosts and token URLs',async()=>{
+  let seen;const fetcher=async(url,options)=>{seen=options;return new Response('﻿  <?xml version="1.0"?><rss/>',{headers:{'Content-Type':'text/html; charset=utf-8'}});};
+  const out=await handle(textReq('https://feeds.example.org/show.xml'),limiter,fetcher);
+  assert.equal(out.status,200);assert.equal(out.headers.get('Content-Type'),'application/xml; charset=utf-8');assert.match(await out.text(),/<rss\/>/);
+  assert.equal(seen.redirect,'manual');assert.equal(seen.headers.Cookie,undefined);
+  assert.equal((await handle(textReq('https://feeds.example.org/page'),limiter,async()=>new Response('<html>hi</html>'))).status,502);
+  assert.equal((await handle(textReq('https://feeds.example.org/t.vtt'),limiter,async()=>new Response('WEBVTT\n\n00:00.000 --> 00:01.000\nHi'))).headers.get('Content-Type').split(';')[0],'text/vtt');
+  for(const bad of ['https://localhost/feed','https://10.0.0.1/feed','https://intranet/feed','https://feeds.example.org/f?token=abc'])assert.equal((await handle(textReq(bad),limiter,fetcher)).status,400);
+  assert.equal((await handle(textReq('https://feeds.example.org/f'),limiter,async()=>new Response(null,{status:302,headers:{Location:'https://127.0.0.1/x'}}))).status,502);
+  assert.equal((await handle(textReq('https://feeds.example.org/f'),{},fetcher)).status,503,'missing limiter fails closed');
+  assert.equal((await handle(textReq('https://feeds.example.org/f'),{TEXT_RATE_LIMITER:{limit:async()=>({success:false})}},fetcher)).status,429);
+  const big=new Uint8Array(16*1024*1024+1);big.set(new TextEncoder().encode('<rss>'));
+  assert.equal((await handle(textReq('https://feeds.example.org/big.xml'),limiter,async()=>new Response(big))).status,502);
+});

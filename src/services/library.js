@@ -1,17 +1,17 @@
 import {getEpisode, saveEpisode, deleteEpisode, listEpisodes} from '../storage.js';
 import * as catalog from '../catalog.js';
-import {fetchFeed, parseFeed, parseOPML, exportOPML, parseChapters, safeUrl} from '../podcasts.js';
+import {fetchFeed, fetchResource, parseFeed, parseOPML, exportOPML, parseChapters, safeUrl} from '../podcasts.js';
 import {discoverWebsite} from '../discovery-extra.js';
 import {parseTranscript} from '../core.js';
 import {parseID3Chapters} from '../media-tags.js';
-import {createBackup, parseBackup, fetchMedia, downloadEpisode, removeDownload as dropAudio, publisherTranscript as fetchPublisherTranscript, patchEpisode} from '../library-services.js';
+import {createBackup, parseBackup, downloadEpisode, removeDownload as dropAudio, publisherTranscript as fetchPublisherTranscript, patchEpisode} from '../library-services.js';
 import {mutateQueue, importLocalFiles, clearHistory as wipeHistory, resetStatistics as wipeStats, matchesDownloadFilter} from '../parity.js';
 import {store, reload, put} from './store.js';
 
 const bridge = {getEpisode, saveEpisode, listEpisodes};
 export const settings = () => store.state.settings || {};
 /** Network options are derived from the user's explicit proxy consent only. */
-export const net = () => ({proxy: settings().allowProxy === true ? settings().proxy || '' : '', allowProxy: settings().allowProxy === true});
+export const net = () => ({proxy: settings().allowProxy === true ? settings().proxy || '' : '', allowProxy: settings().allowProxy === true, relay: settings().relayFallback === true});
 
 window.addEventListener('podlingua:library', () => { reload(); });
 
@@ -107,7 +107,7 @@ export async function loadChapters(id) {
   if (!episode) throw new Error('This episode no longer exists.');
   if (episode.chapters?.length) return episode.chapters;
   let chapters = [];
-  if (episode.chaptersUrl) chapters = parseChapters(JSON.parse(await (await fetchMedia(episode.chaptersUrl, {maxMB: 5, ...net()})).text()));
+  if (episode.chaptersUrl) chapters = parseChapters(JSON.parse(await (await fetchResource(episode.chaptersUrl, {...net(), maxBytes: 5 * 1024 * 1024})).text()));
   else if (episode.audio) chapters = parseID3Chapters(await episode.audio.slice(0, 16 * 1024 * 1024 + 10).arrayBuffer());
   if (chapters.length) await patch(id, {chapters});
   return chapters;
@@ -181,7 +181,7 @@ export async function restoreBackup(file) {
   // If disabling fails, no imported record has been written. Never restore the
   // old authority after a later partial-write failure.
   await catalog.mutateAppState(state => {
-    const settings = {...state.settings,autoDownload:false,refreshMinutes:0,allowProxy:false};
+    const settings = {...state.settings,autoDownload:false,refreshMinutes:0,allowProxy:false,relayFallback:false};
     delete settings.proxy;
     return {...state,settings};
   });
@@ -198,6 +198,7 @@ export async function restoreBackup(file) {
 export async function clearHistory() { await wipeHistory(bridge); await reload(); }
 export async function resetStatistics() { await wipeStats(bridge); await reload(); }
 
+const refreshFailures = new Map();
 /** Foreground-only refresh and auto-download, both opt-in in settings. */
 export function startAutomation(onError) {
   let busy = false;
@@ -212,7 +213,17 @@ export function startAutomation(onError) {
       await reload();
       const prefs=settings();
       if (!(prefs.refreshMinutes > 0) && !prefs.autoDownload) return;
-      if (prefs.refreshMinutes > 0) for (const feed of store.feeds) if (feed.keepUpdated !== false && Date.now() - (feed.lastRefresh || 0) > prefs.refreshMinutes * 60000) await catalog.refreshSubscription(feed.id, net());
+      // One unreachable feed must not stop the others or raise an error every minute: back off per feed, report once.
+      if (prefs.refreshMinutes > 0) for (const feed of store.feeds) {
+        const failed = refreshFailures.get(feed.id);
+        if (feed.keepUpdated === false || Date.now() - (feed.lastRefresh || 0) <= prefs.refreshMinutes * 60000 || (failed && Date.now() < failed.retryAt)) continue;
+        try { await catalog.refreshSubscription(feed.id, net()); refreshFailures.delete(feed.id); }
+        catch (error) {
+          const count = (failed?.count || 0) + 1;
+          refreshFailures.set(feed.id, {count, retryAt: Date.now() + Math.min(24 * 60, prefs.refreshMinutes * 2 ** count) * 60000});
+          if (count === 1) onError(new Error(`${feed.titleOverride || feed.title || 'A show'} could not be refreshed: ${error.message}`));
+        }
+      }
       if (prefs.autoDownload) {
         await reload();
         const limit = Number.isFinite(prefs.autoDownloadLimit) ? prefs.autoDownloadLimit : 3;

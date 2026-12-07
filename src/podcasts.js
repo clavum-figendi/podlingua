@@ -1,7 +1,16 @@
-// Browser-only podcast transport and parsers. No remote scripts or shared proxy.
-import {authenticatedFetch} from './connections.js';
+// Browser podcast transport and parsers. No remote scripts; the Podlingua relay is used only after the user enables it.
+import {authenticatedFetch, hasFeedCredentials} from './connections.js';
+import {fetchRelayText, supportsTextRelay} from './relay-client.js';
 const MAX_XML=32*1024*1024, MAX_ENTRIES=20000;
-export async function fetchResource(url,{signal,proxy='',allowProxy=false,timeoutSeconds=30,fetchFn=authenticatedFetch,maxBytes=MAX_XML}={}) {
+export async function fetchResource(url,options={}) {
+ try{return await directResource(url,options);}
+ catch(error){
+  // Many podcast hosts send no CORS headers. With the user's relay permission, fetch public, uncredentialed text through it.
+  if(error.code!=='FEED_NETWORK_BLOCKED'||options.relay!==true||options.proxy||hasFeedCredentials(url)||!supportsTextRelay(url))throw error;
+  return fetchRelayText(url,{signal:options.signal,maxBytes:Math.min(options.maxBytes??MAX_XML,16*1024*1024),fetchFn:options.relayFetch});
+ }
+}
+async function directResource(url,{signal,proxy='',allowProxy=false,timeoutSeconds=30,fetchFn=authenticatedFetch,maxBytes=MAX_XML}={}) {
  url=requiredUrl(url);let target=url;
  if(proxy){if(!allowProxy)throw new Error('Custom proxy requires explicit permission: it can read your feed URL.');if(!proxy.includes('{url}'))throw new Error('Proxy template must contain {url}.');target=requiredUrl(proxy.replaceAll('{url}',encodeURIComponent(url)));}
  if(!Number.isFinite(maxBytes)||maxBytes<1||maxBytes>512*1024*1024)throw new Error('Invalid response size limit.');
@@ -19,7 +28,7 @@ export async function fetchResource(url,{signal,proxy='',allowProxy=false,timeou
  return new Response(bytes,{status:200,headers:{'content-type':response.headers?.get('content-type')||'application/octet-stream'}});
  }catch(e){if(controller.signal.aborted)throw new Error(signal?.aborted?'Request cancelled.':'Podcast request timed out.');
  if(/^(Response exceeds|Podcast request failed|The server redirected)/.test(e.message))throw e;
- throw new Error('Network or CORS blocked this request. Try a CORS-enabled HTTPS feed, import a local file, or explicitly enable your own trusted proxy.');
+ throw Object.assign(new Error('This podcast server blocks browser access. Turn on “Use the Podlingua relay for blocked podcasts”, import the feed file, or use your own proxy.'),{code:'FEED_NETWORK_BLOCKED'});
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);try{await reader?.cancel();}catch{/* ignored cleanup */}}
 }
 export async function fetchFeed(url,options={}) {const xml=await (await fetchResource(url,options)).text();return parseFeed(xml,url);}

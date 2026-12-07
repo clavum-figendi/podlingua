@@ -6,16 +6,18 @@ import {store} from '../services/store.js';
 import * as library from '../services/library.js';
 import {load} from '../services/player.js';
 import {showHeader} from './show.js';
+import {relayOffer} from './discover.js';
 
 /** Look inside a directory result before following it. Nothing is stored until you play or follow. */
-const state = {url: '', feed: null, error: '', loading: false, serial: 0};
+const state = {url: '', feed: null, error: '', code: '', loading: false, serial: 0};
 const rerender = () => window.dispatchEvent(new Event('podlingua:render'));
+window.addEventListener('podlingua:relay-enabled', () => { if (state.error) fetchPreview(state.url); });
 
 async function fetchPreview(url) {
   const serial = ++state.serial;
-  Object.assign(state, {url, feed: null, error: '', loading: true});
+  Object.assign(state, {url, feed: null, error: '', code: '', loading: true});
   try { const feed = await library.previewFeed(url); if (serial === state.serial) state.feed = feed; }
-  catch (error) { if (serial === state.serial) state.error = error.message; }
+  catch (error) { if (serial === state.serial) { state.error = error.message; state.code = error.code || ''; } }
   finally { if (serial === state.serial) { state.loading = false; rerender(); } }
 }
 
@@ -23,7 +25,7 @@ function render(url) {
   if (store.feedById.has(url)) { queueMicrotask(() => go('show/' + encodeURIComponent(url))); return ''; }
   const back = html`<div class="crumbs">${iconBtn('left', 'Back', 'back')}</div>`;
   if (state.loading || state.url !== url) return html`<div class="page">${back}<div class="loading" aria-busy="true"></div></div>`;
-  if (state.error) return html`<div class="page">${back}<div class="callout error">${icon('alert')}<span class="grow">${state.error}</span><button type="button" class="btn small" data-act="preview-retry">${icon('refresh')}Retry</button></div></div>`;
+  if (state.error) return html`<div class="page">${back}<div class="callout error">${icon('alert')}<span class="grow">${state.error}</span>${relayOffer(state.code)}<button type="button" class="btn small" data-act="preview-retry">${icon('refresh')}Retry</button></div></div>`;
   const f = state.feed;
   return html`<div class="page">${back}
     ${showHeader(f, html`<button type="button" class="btn primary" data-act="subscribe" data-url="${url}">${icon('plus')}Follow</button>`)}

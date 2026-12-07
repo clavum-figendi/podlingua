@@ -31,7 +31,7 @@ test('chapters validate chronology and safe optional URLs',()=>{
 });
 test('transport omits credentials, bounds responses and hides private URL errors',async()=>{
  let options;const f=await api.fetchFeed('https://example.org/f?token=PRIVATE',{fetchFn:async(u,o)=>{options=o;return new Response(rss);}});assert.equal(f.title,'Example');assert.equal(options.credentials,'omit');
- await assert.rejects(api.fetchFeed('https://example.org/f?token=PRIVATE',{fetchFn:async()=>{throw new Error('PRIVATE');}}),e=>/CORS/.test(e.message)&&!e.message.includes('PRIVATE'));
+ await assert.rejects(api.fetchFeed('https://example.org/f?token=PRIVATE',{fetchFn:async()=>{throw new Error('PRIVATE');}}),e=>e.code==='FEED_NETWORK_BLOCKED'&&/blocks browser access/.test(e.message)&&!e.message.includes('PRIVATE'));
  await assert.rejects(api.fetchResource('https://example.org/f',{maxBytes:4,fetchFn:async()=>new Response('too long')}),/limit/);
 });
 test('proxy requires explicit permission and never silently retries',async()=>{
@@ -68,4 +68,19 @@ test('JSON chapters preserve explicit fractional end times without inferring rep
 });
 test('legacy namespace aliases and double encoded descriptions remain plain text',()=>{
  const xml=rss.replaceAll('http://www.itunes.com/dtds/podcast-1.0.dtd','http://www.itunes.com/DTDs/Podcast-1.0.dtd').replaceAll('https://podcastindex.org/namespace/1.0','https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md').replace('Hello','&lt;img src=x onerror=alert(1)&gt;');const f=api.parseFeed(xml,'https://example.org/f');assert.equal(f.author,'Ada');assert.equal(f.episodes[0].transcripts.length,1);assert.ok(!f.episodes[0].description.includes('<'));
+});
+
+test('blocked feeds use the relay only with permission, never for tokenized, proxied or credentialed URLs',async()=>{
+ const {setFeedAuthentication,clearFeedAuthentication}=await import('../src/connections.js');
+ const blocked=async()=>{throw new TypeError('Failed to fetch');};let relayed=[];
+ const relayFetch=async(endpoint,init)=>{relayed.push([endpoint,JSON.parse(init.body).url,init.credentials]);return new Response(rss,{headers:{'Content-Type':'application/xml'}});};
+ await assert.rejects(api.fetchFeed('https://example.org/f',{fetchFn:blocked,relayFetch}),e=>e.code==='FEED_NETWORK_BLOCKED');
+ assert.equal(relayed.length,0);
+ const f=await api.fetchFeed('https://example.org/f',{fetchFn:blocked,relay:true,relayFetch});
+ assert.equal(f.title,'Example');assert.deepEqual(relayed,[['https://podlingua-audio.clavum-figendi.workers.dev/text','https://example.org/f','omit']]);
+ await assert.rejects(api.fetchFeed('https://example.org/f?token=PRIVATE',{fetchFn:blocked,relay:true,relayFetch}),e=>e.code==='FEED_NETWORK_BLOCKED');
+ setFeedAuthentication('https://private.example.org/feeds/','ada','pw',true);
+ try{await assert.rejects(api.fetchFeed('https://private.example.org/feeds/a.xml',{fetchFn:blocked,relay:true,relayFetch}),e=>e.code==='FEED_NETWORK_BLOCKED');}finally{clearFeedAuthentication();}
+ assert.equal(relayed.length,1);
+ await assert.rejects(api.fetchFeed('https://example.org/f',{fetchFn:blocked,relay:true,relayFetch:async()=>new Response('{}',{status:404})}),/does not fetch feeds yet/);
 });

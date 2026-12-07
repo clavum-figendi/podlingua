@@ -48,10 +48,38 @@ const subtitleTime = raw => {
   if (nums.at(-1) >= 60 || (parts.length === 3 && nums[1] >= 60)) throw new Error('Invalid subtitle timestamp');
   return nums.reduce((acc,n) => acc * 60 + n,0);
 };
+/** Groups timed words into readable lines: break on speaker change, sentence end before a pause, long pauses or length. */
+export function wordsToSegments(words, offset = 0) {
+  const segments = [];
+  let current = null;
+  for (const word of words || []) {
+    const text = String(word.text ?? word.word ?? '').trim();
+    if (!text || !Number.isFinite(word.start) || !Number.isFinite(word.end) || word.end < word.start) continue;
+    const speaker = word.speaker === undefined || word.speaker === null ? undefined : String(word.speaker).replace(/^spk:/, '');
+    const start = word.start + offset, end = word.end + offset, gap = current ? start - current.end : 0;
+    if (current && (speaker !== current.speaker || gap > 1.2 || (/[.!?…。！？]["»”']?$/.test(current.text) && (gap > 0.25 || current.words.length >= 3)) || current.end - current.start > 20 || current.words.length >= 45)) { segments.push(current); current = null; }
+    const timedWord = {start, end, text};
+    if (!current) current = {...timedWord, words: [timedWord], ...(speaker !== undefined ? {speaker} : {})};
+    else { current.text += ' ' + text; current.end = Math.max(current.end, end); current.words.push(timedWord); }
+  }
+  if (current) segments.push(current);
+  return segments;
+}
+/**
+ * Some publisher transcripts (Podcasting 2.0 JSON) carry one word or fragment per segment: reading and
+ * translating those line by line is useless, so they are regrouped into sentences that keep word timings.
+ */
+export function regroupFragments(doc) {
+  const segments = doc.segments;
+  if (segments.length < 8 || segments.some(s => s.translation || s.words)) return doc;
+  const words = segments.reduce((n, s) => n + (s.text.trim() ? s.text.trim().split(/\s+/).length : 0), 0);
+  if (words / segments.length >= 2.5) return doc;
+  return {...doc, segments: wordsToSegments(segments.map(s => ({start: s.start, end: s.end, text: s.text, speaker: s.speaker})))};
+}
 export function parseTranscript(text, filename = '') {
   if (typeof text !== 'string' || text.length > 50 * 1024 * 1024) throw new Error('Transcript exceeds 50 MB text limit');
   const clean = text.replace(/^\uFEFF/, '').replace(/\r\n?/g,'\n').trim();
-  if (/\.json$/i.test(filename) || clean.startsWith('{')) return normalizeDocument(JSON.parse(clean));
+  if (/\.json$/i.test(filename) || clean.startsWith('{')) return regroupFragments(normalizeDocument(JSON.parse(clean)));
   const isVtt = clean.startsWith('WEBVTT');
   const blocks = clean.split(/\n\s*\n/);
   const segments = [];
@@ -72,7 +100,7 @@ export function parseTranscript(text, filename = '') {
     segments.push({start:subtitleTime(match[1]),end:subtitleTime(match[2]),text:body,...(speaker ? {speaker} : {})});
   }
   if (!segments.length) throw new Error('No timed transcript segments found');
-  return normalizeDocument({language:'auto',provider:'import',segments});
+  return regroupFragments(normalizeDocument({language:'auto',provider:'import',segments}));
 }
 const stamp = (seconds, separator) => {
   const ms = Math.round(seconds * 1000);

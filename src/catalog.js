@@ -39,7 +39,7 @@ export async function saveSubscription(feed){const patch=normalizeSubscription(f
 export async function deleteSubscription(id){return feedLock(id,()=>invalidateSubscription(id));}
 const defaultState=()=>({queue:[],settings:{},stats:{},downloadLog:[]});
 const SETTINGS_NUMBERS={skipBack:[0,3600],skipForward:[0,3600],defaultSpeed:[0.25,4],autoDownloadLimit:[0,100],refreshMinutes:[0,10080],maxDownloadMB:[1,512]};
-const SETTINGS_FLAGS=['queueLocked','queueKeepSorted','followQueue','skipCompleted','autoDeletePlayed','enqueueDownloaded','autoDownload','allowProxy','includeExplicit','rememberPosition'];
+const SETTINGS_FLAGS=['queueLocked','queueKeepSorted','followQueue','skipCompleted','autoDeletePlayed','enqueueDownloaded','autoDownload','allowProxy','relayFallback','includeExplicit','rememberPosition'];
 function cleanState(input){
  const out=defaultState();
  out.queue=[...new Set((Array.isArray(input?.queue)?input.queue:[]).filter(x=>typeof x==='string'&&x.length<=128))].slice(0,20000);

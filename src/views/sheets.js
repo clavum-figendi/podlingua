@@ -7,6 +7,7 @@ import * as library from '../services/library.js';
 import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel, resumable} from '../services/jobs.js';
 import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
 import {startOpenRouterSignIn} from '../services/openrouter-auth.js';
+import {loadPuter, signInPuter, puterSignedIn} from '../puter-client.js';
 import {prewarmBuiltinTranslator, unknownLanguage, textDetectionAvailable} from '../browser-ai.js';
 import {player, media, load, removeBookmark} from '../services/player.js';
 import {episodeShare} from '../episode-sharing.js';
@@ -105,21 +106,25 @@ export function openProcess(id, kind = 'asr') {
   if (flow.target === flow.source) flow.target = LANGUAGES.find(code => code !== flow.source && code === String(navigator.language).split('-')[0]) || (flow.source === 'en' ? 'fr' : 'en');
   openSheet(renderProcess);
 }
+let puterRequested = false;
 function engineChoice(kind) {
   const p = providerOf(kind), local = p.id === 'local';
   const hosted = providers(kind).filter(x => x.id !== 'local');
-  const keyMissing = !local && !getKey(kind) && !['custom', 'ollama', 'libretranslate', 'mymemory'].includes(p.id);
+  const keyless = ['custom', 'ollama', 'libretranslate', 'mymemory', 'puter'].includes(p.id);
+  const keyMissing = !local && !getKey(kind) && !keyless;
+  if (p.id === 'puter' && !puterRequested) { puterRequested = true; loadPuter().then(() => refreshSheet(), () => { puterRequested = false; }); }
   return html`<div class="choice">
     <label class="${local ? 'on' : ''}"><input type="radio" name="engine-${kind}" value="local" data-change="flow-engine" data-kind="${kind}" ${local ? 'checked' : ''}>${icon('device')}<span><strong>This device</strong><small>Private · free</small></span></label>
     <label class="${local ? '' : 'on'}"><input type="radio" name="engine-${kind}" value="online" data-change="flow-engine" data-kind="${kind}" ${local ? '' : 'checked'}>${icon('cloud')}<span><strong>Online</strong><small>${local ? 'Faster · your API key' : p.name}</small></span></label>
   </div>
   ${local ? '' : html`<div class="inline-fields">
     <select data-change="flow-provider" data-kind="${kind}" aria-label="Online service">${hosted.map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>
-    <input type="password" autocomplete="off" placeholder="${keyRemembered(kind) ? 'API key (remembered)' : 'API key (kept until reload)'}" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">
+    ${p.id === 'puter' ? '' : html`<input type="password" autocomplete="off" placeholder="${keyRemembered(kind) ? 'API key (remembered)' : 'API key (kept until reload)'}" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">`}
   </div>
+  ${p.id === 'puter' ? puterSignedIn() ? html`<p class="hint">${icon('check')}Signed in with Puter. Usage counts against your Puter allowance.</p>` : html`<button type="button" class="btn wide" data-act="puter-signin">${icon('key')}Sign in with Puter</button><p class="fineprint">No API key: Puter accounts include a free allowance, then use your own Puter credits. Loads Puter’s script on this page.</p>` : ''}
   ${p.id === 'openrouter' && !getKey(kind) ? html`<button type="button" class="btn wide" data-act="openrouter-signin">${icon('key')}Sign in with OpenRouter</button><p class="fineprint">Creates a key on your own OpenRouter account. Models ending in “:free” cost nothing (about 50 requests a day; one episode needs roughly 5–15).</p>` : ''}
   ${keyMissing && p.id !== 'openrouter' ? html`<p class="hint">${icon('key')}Add a key, or open Settings › Advanced for endpoints.</p>` : ''}
-  ${getKey(kind) ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
+  ${getKey(kind) && !keyless ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
   ${kind === 'translation' ? providerModelControls(kind) : ''}`}`;
 }
 function renderProcess() {
@@ -203,9 +208,10 @@ function renderHelp() {
     <p class="muted">${e.title}: the publisher doesn't allow direct copying in the browser.</p>
     ${canRelay ? html`<div class="callout">
         <strong>${icon('zap')}Fetch it for me</strong>
-        <p class="small">Passes the recording through Podlingua's Cloudflare relay (selected hosts, up to 100 MB). Nothing is stored or sent to AI services.</p>
+        <p class="small">Passes the recording through Podlingua's Cloudflare relay (known podcast hosts, up to your download limit, at most 200 MB). Nothing is stored or sent to AI services.</p>
         ${relay ? html`<div class="job-line">${ring(relay.progress)}<span>${relay.message}</span><button type="button" class="btn small ghost" data-act="relay-cancel">Cancel</button></div>`
-          : html`<button type="button" class="btn primary wide" data-act="relay-start">${icon('download')}Use relay</button>`}
+          : html`<button type="button" class="btn primary wide" data-act="relay-start">${icon('download')}Use relay</button>
+            <label class="check"><input type="checkbox" data-change="relay-always" ${library.settings().relayFallback === true ? 'checked' : ''}>Do this automatically for blocked podcasts</label>`}
       </div>` : ''}
     <div class="numbered">
       <div><span>1</span><p><a href="${safeHref(e.audioUrl)}" target="_blank" rel="noopener noreferrer">Open the recording ${icon('external')}</a> and save it from the browser menu.</p></div>
@@ -313,11 +319,14 @@ on('click', {
     const e = store.byId.get(flow.id);
     if (!e) return;
     if ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'local') prewarmBuiltinTranslator(flow.source === 'auto' ? e.doc?.language : flow.source, flow.target);
+    const puterNeeded = (flow.kind === 'asr' && !flow.publisher && providerOf('asr').id === 'puter') || ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'puter');
+    if (puterNeeded && !puterSignedIn() && !await signInPuter()) return;
     if (flow.kind === 'asr' && e.doc && !await ask('Replace the transcript?', {detail: 'The current transcript and translation are replaced.', confirm: 'Replace'})) return;
     enqueue(e.id, e.title, processSteps(e));
     openEpisode(e.id);
   },
   'openrouter-signin': () => startOpenRouterSignIn({episode: flow.id, kind: flow.kind}),
+  'puter-signin': async () => { if (await signInPuter()) toast('Signed in with Puter'); refreshSheet(); },
   'job-cancel': el => cancel(el.dataset.id),
   'job-retry': el => retry(el.dataset.id),
   'job-dismiss': el => dismiss(el.dataset.id),
@@ -344,8 +353,9 @@ on('change', {
   'flow-target': el => { flow.target = el.value; if (flow.kind === 'asr') flow.translate = true; refreshSheet(); },
   'flow-words': el => { flow.publisher = el.value === 'publisher'; refreshSheet(); },
   'flow-relay-consent': el => { flow.relayConsent = el.checked; refreshSheet(); },
+  'relay-always': el => library.saveSettings({relayFallback: el.checked}),
   'flow-remember-key': el => { rememberKey(el.dataset.kind, el.checked); refreshSheet(); },
-  'flow-engine': el => { const kind = el.dataset.kind; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'deepl')); refreshSheet(); },
+  'flow-engine': el => { const kind = el.dataset.kind; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
   'flow-provider': el => { flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
   'share-time': el => { share.withTime = el.checked; refreshSheet(); },
 });

@@ -27,7 +27,7 @@ export async function fetchMedia(url,{signal,maxMB=200,onProgress=()=>{},fetchFn
     return new Blob(chunks,{type:response.headers.get('Content-Type')?.split(';')[0]||'application/octet-stream'});
   }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
-const allowedSettings=['skipBack','skipForward','defaultSpeed','followQueue','skipCompleted','autoDeletePlayed','enqueueDownloaded','autoDownload','autoDownloadLimit','refreshMinutes','maxDownloadMB','proxy','allowProxy','theme','includeExplicit','rememberPosition','country','queueLocked','queueKeepSorted','queueSort','enqueuePosition'];
+const allowedSettings=['skipBack','skipForward','defaultSpeed','followQueue','skipCompleted','autoDeletePlayed','enqueueDownloaded','autoDownload','autoDownloadLimit','refreshMinutes','maxDownloadMB','proxy','allowProxy','relayFallback','theme','includeExplicit','rememberPosition','country','queueLocked','queueKeepSorted','queueSort','enqueuePosition'];
 const subscriptionFields=['id','url','title','description','author','image','link','language','explicit','tags','speed','skipIntro','skipOutro','autoDownload','createdAt','updatedAt','lastRefresh','lastError','titleOverride','keepUpdated','downloadInclude','downloadExclude','newEpisodeAction','newFeedUrl','nextPageUrl','funding'];
 const pick=(obj,fields)=>Object.fromEntries(fields.filter(k=>Object.hasOwn(obj,k)).map(k=>[k,obj[k]]));
 export const MAX_BACKUP_AUDIO_BYTES=512*1024*1024;
@@ -68,7 +68,7 @@ export async function parseBackup(file){
   const subscriptions=data.subscriptions.map(s=>{safePodcastURL(s.url);return normalizeSubscription(pick(s,subscriptionFields));});
   const state=cleanState(data.state);
   // Backup contents are data, not authority to contact a proxy or enable automation.
-  delete state.settings.proxy;state.settings.allowProxy=false;state.settings.autoDownload=false;state.settings.refreshMinutes=0;
+  delete state.settings.proxy;state.settings.allowProxy=false;state.settings.relayFallback=false;state.settings.autoDownload=false;state.settings.refreshMinutes=0;
   return {episodes,subscriptions,state};
 }
 export async function patchEpisode(id,patch){
@@ -81,7 +81,15 @@ export async function downloadEpisode(id,{signal,onProgress}={}){
   const before=await getEpisode(id);if(!before)throw new Error('Episode was deleted.');if(before.audio)return before;if(!before.audioUrl)throw new Error('This episode has no downloadable media URL.');
   const catalog=await import('./catalog.js');const state=await catalog.getAppState();
   try{
-    const audio=await fetchMedia(before.audioUrl,{signal,onProgress,maxMB:Number(state.settings?.maxDownloadMB)||100,proxy:state.settings?.proxy,allowProxy:state.settings?.allowProxy});
+    const maxMB=Number(state.settings?.maxDownloadMB)||100;
+    let audio;
+    try{audio=await fetchMedia(before.audioUrl,{signal,onProgress,maxMB,proxy:state.settings?.proxy,allowProxy:state.settings?.allowProxy});}
+    catch(error){
+      // The publisher blocks browser copies: with the user's standing relay permission, fetch it through the relay instead of asking.
+      const relay=await import('./audio-relay-client.js');
+      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||!relay.supportsAudioRelay(before.audioUrl))throw error;
+      audio=await relay.fetchRelayAudio(before.audioUrl,{consent:true,signal,onProgress,maxMB});
+    }
     const after=await getEpisode(id);if(!after||after.audioUrl!==before.audioUrl)throw new Error('Episode was deleted or its media URL changed during download.');
     const saved=await saveEpisode({...after,audio,downloadedAt:Date.now()});
     const {reduceQueue}=await import('./parity.js'),rows=await (await import('./storage.js')).listEpisodes();await catalog.mutateAppState(fresh=>({...fresh,downloadLog:[...(fresh.downloadLog||[]),{episodeId:id,title:saved.title,at:Date.now(),status:'complete'}].slice(-1000),...(fresh.settings?.enqueueDownloaded?{queue:reduceQueue(fresh,{type:'add',ids:[id],automatic:true,currentId:fresh.lastEpisodeId},rows)}:{})}));
@@ -95,7 +103,8 @@ export async function publisherTranscript(id,options={}){
   const episode=await getEpisode(id);if(!episode)throw new Error('Episode was deleted.');
   const candidates=episode.transcripts||[],entry=candidates.find(t=>/json|vtt|srt/i.test(t.type))||candidates.find(t=>/\.(json|vtt|srt)(?:\?|$)/i.test(t.url));
   if(!entry)throw new Error('This publisher did not advertise a supported JSON, SRT or VTT transcript. You can still import a transcript manually.');
-  const blob=await fetchMedia(entry.url,{...options,maxMB:10});
+  const {fetchResource}=await import('./podcasts.js');
+  const blob=await (await fetchResource(entry.url,{...options,maxBytes:10*1024*1024})).blob();
   const filename=/json/i.test(entry.type)?'publisher.json':/vtt/i.test(entry.type)?'publisher.vtt':/srt|subrip/i.test(entry.type)?'publisher.srt':new URL(entry.url).pathname;
   const doc=parseTranscript(await blob.text(),filename);doc.provider='publisher';if(doc.language==='auto')doc.language=entry.language || options.language || 'auto';
   const fresh=await getEpisode(id);if(!fresh||JSON.stringify(fresh.doc)!==JSON.stringify(episode.doc))throw new Error('Transcript changed while importing its publisher transcript. Please retry explicitly.');

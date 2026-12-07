@@ -538,3 +538,10 @@ body.route-play.has-video #media-dock { display: block; position: fixed; z-index
   .reader-grid:has(.video-slot) .read-pane { margin-top: calc((100vw - 24px) * 9 / 16 + 8px); }
   .hbars li { grid-template-columns: minmax(0, 8em) 1fr auto; }
 }
+
+/* Shown while background work runs: browsers pause closed or hidden tabs. */
+.busy-note { position: fixed; z-index: 30; left: 50%; bottom: calc(var(--busy-offset, 88px) + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: min(560px, calc(100vw - 24px)); margin: 0; padding: 8px 14px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px rgb(0 0 0 / .12); color: var(--ink-2); font-size: 13px; pointer-events: none; }
+.busy-note[hidden] { display: none; }
+.busy-note .i { flex: none; width: 16px; height: 16px; }
+@media (max-width: 720px) { .busy-note { --busy-offset: 150px; } }
+body.route-play .busy-note { display: none; }
