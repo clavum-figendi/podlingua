@@ -1,10 +1,14 @@
 # Restricted audio relay
 
-## Current deployment: Cloudflare Workers (cf-2 source; redeploy needed)
+## Current deployment: Cloudflare Workers (cf-2, deployed 2026-12-07)
 
 Source: `cloudflare-relay.mjs`. Endpoint origin: `https://podlingua-audio.clavum-figendi.workers.dev`. This runs in the dedicated Podlingua account (Workers Free), not a personal server. The frontend remains on GitHub Pages.
 
-**cf-2 widens the relay from two Podigee hosts to podcasts in general.** Until this version is redeployed, the deployed cf-1 Worker keeps answering `/fetch` for Podigee only and `/text` returns 404, which the app reports as “the relay does not fetch feeds yet”. Nothing else breaks.
+**cf-2 is live.** It widens the relay from two Podigee hosts to podcasts in general, and adds `/text`. Deployed module SHA-256 equals the committed source (`43e2dfc0bc61d08a6fb205ebdacf62798fba175e53a5260e11d52b9b215444a5`, 10,484 bytes). Verified after deploy: `GET /health` reports `{"version":"cf-2","maxBytes":209715200,"maxTextBytes":16777216,"routes":["/fetch","/text"]}`; settings show both rate limiters, `compatibility_date` 2026-11-17, sampled observability with query redaction and `logpush` off; no account upgrade or billing change.
+
+Live checks from the real Pages origin and from a plain client: a 2.5 MB Buzzsprout feed via `/text` (200, `application/xml`), a Buzzsprout MP3 via `/fetch` (200, `audio/mpeg`, real `ID3` frames, streamed), foreign `Origin` 403, preflight 204, `GET` 405, tokenized URL and private address 400, non-allowlisted audio host 400.
+
+Known limits found while verifying (policy, not defects): a `20.8 MB` Simplecast/Art19 feed is refused by the 16 MiB `/text` cap (`text_unavailable_text_200` — note the suffix reports the upstream status, so a size refusal also reads as `text_200`); audio URLs behind `op3.dev` (Podcasting 2.0 prefix) or a `prfx.byspotify.com` redirect hop are refused because only `AUDIO_HOSTS` entries match (`audio_unavailable_url`) — NPR/Spotify-hosted shows reach their audio only after extending that list.
 
 Deploy: upload the module as `worker.mjs` with `cloudflare-metadata.json` via the Workers multipart API (same Worker name, so the URL is unchanged). The metadata now binds **two** rate limiters: `RATE_LIMITER` (audio, 6 requests per IP per 60 s) and `TEXT_RATE_LIMITER` (feeds/transcripts, 30 per IP per 60 s, namespace `1002`). `/text` fails closed (HTTP 503) when its limiter binding is missing. Check `GET /health`: it must report `"version":"cf-2"` and both routes.
 
