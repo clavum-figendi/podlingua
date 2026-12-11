@@ -22,7 +22,7 @@ const defaults = () => ({
   asrPresets: {}, translationPresets: {}, modelPreferenceVersion: 1,
   source: 'auto', target: browserLanguage,
   maxUploadMB: 100, timeoutSeconds: 900, diarization: true, speakerPreferenceVersion: 1, offlineOnly: false, allowDownload: false,
-  reader: {layout: 'stacked', size: 20, timestamps: true, speakers: true, follow: true},
+  reader: {layout: 'stacked', size: 20, timestamps: true, speakers: true, follow: true, pauseLines: false, hideTranslation: false},
   onboarded: false,
 });
 

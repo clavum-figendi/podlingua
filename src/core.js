@@ -76,6 +76,25 @@ export function regroupFragments(doc) {
   if (words / segments.length >= 2.5) return doc;
   return {...doc, segments: wordsToSegments(segments.map(s => ({start: s.start, end: s.end, text: s.text, speaker: s.speaker})))};
 }
+/**
+ * Finds a phrase in the spoken text or translation of every transcript. Returns at most `limit` lines,
+ * newest episodes first, each with the position of the match inside its text for emphasis.
+ */
+export function searchTranscripts(episodes, query, limit = 30) {
+  const q = String(query || '').trim().toLocaleLowerCase(), hits = [];
+  if (q.length < 3) return hits;
+  for (const e of episodes) {
+    if (!e.doc?.segments) continue;
+    for (const s of e.doc.segments) {
+      let side = 'text', at = s.text.toLocaleLowerCase().indexOf(q);
+      if (at < 0 && s.translation) { side = 'translation'; at = s.translation.toLocaleLowerCase().indexOf(q); }
+      if (at < 0) continue;
+      hits.push({id: e.id, title: e.title, start: s.start, text: s.text, translation: s.translation || '', side, at, length: q.length});
+      if (hits.length >= limit) return hits;
+    }
+  }
+  return hits;
+}
 export function parseTranscript(text, filename = '') {
   if (typeof text !== 'string' || text.length > 50 * 1024 * 1024) throw new Error('Transcript exceeds 50 MB text limit');
   const clean = text.replace(/^\uFEFF/, '').replace(/\r\n?/g,'\n').trim();

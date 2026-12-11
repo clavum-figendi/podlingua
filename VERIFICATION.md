@@ -1,5 +1,12 @@
 # Verification record
 
+## Study tools, saved words and review (2026-12-11)
+
+- New, covered by unit and Chromium UI tests: saved words (validation, six-step spaced repetition, Anki/CSV export with formula neutralisation, backup round trip), flashcard review, line-by-line playback, hidden translations, phrase search across transcripts, charts from the listening language's storefront, listening streak.
+- Fixed and covered: the transcript was rebuilt on every pause because its cache was keyed on the episode revision, which changes with each position save (now keyed on a content fingerprint); toasts could stack without limit and cover the screen; axe found unreadable translation text on inactive lines, mismatched accessible names (speed, sleep, mini player) and low-contrast toast actions in dark mode.
+- axe now also audits the reader with a lookup bubble, the word list and a flashcard, in light and dark themes.
+- Not verified on real devices: speech synthesis voices (browser-dependent; the button is hidden where unsupported), touch behaviour of the blur-to-reveal translations, Safari/Firefox.
+
 ## Seamless transcription/translation, relay cf-2/cf-3 and review fixes (2026-12-07)
 
 - **Verified against real services:** the cf-3 relay (`GET /health` reports `cf-3` with `/fetch` and `/text`), deployed from the Podlingua Cloudflare account.

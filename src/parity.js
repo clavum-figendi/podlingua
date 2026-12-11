@@ -87,3 +87,11 @@ export async function importLocalFiles(files,bridge,{maxBytes=MAX_LOCAL_FILE_BYT
  }
  return result;
 }
+
+/** Consecutive days with any listening, ending today (or yesterday, so a streak is not "lost" before today's session). */
+export function listeningStreak(daily, now = Date.now()) {
+  const days = new Set(daily.filter(d => d.seconds > 0).map(d => d.day)), key = offset => new Date(now - offset * 86400000).toISOString().slice(0, 10);
+  let streak = 0;
+  for (let i = days.has(key(0)) ? 0 : 1; days.has(key(i)); i++) streak++;
+  return streak;
+}

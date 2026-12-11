@@ -5,12 +5,16 @@ import {openSheet, closeSheet, toast} from '../ui/feedback.js';
 import {coverOf, showTitle} from '../services/store.js';
 import {prefs, savePrefs, engineConfig, providerOf, languageName} from '../services/prefs.js';
 import {activeJob, failedJob, jobLabel} from '../services/jobs.js';
-import {player, media, current, seek, setRate, setSleep, sleepRemaining, markLoop, clearLoop, addBookmark, analyzeClarity, setClarity, next, pictureInPicture} from '../services/player.js';
+import {player, media, current, seek, resume, setRate, setSleep, sleepRemaining, markLoop, clearLoop, setLoop, addBookmark, analyzeClarity, setClarity, next, pictureInPicture} from '../services/player.js';
+import {lineIndexAt, lineToHear, stepLine} from '../study.js';
+import {findWord, saveWord, removeWord, savedForms, wordsRevision} from '../services/words.js';
 import {activeSegments, tokenize, exportTranscript} from '../core.js';
 import {lookup, needsDeepLRelay} from '../engines.js';
 import * as library from '../services/library.js';
 
 const ui = {search: false, q: '', follow: true, scrubbing: false, lookup: null, lookupConsent: false, chapters: null, chaptersFor: ''};
+// Line-by-line listening: `line` is the line being heard, `heard` the one just finished (for replay).
+const study = {line: null, heard: null};
 const unknown = lang => !lang || ['auto', 'unknown', 'und'].includes(lang);
 
 /* ---------- Transcript markup (memoised; the expensive part) ---------- */
@@ -27,9 +31,25 @@ function sourceMarkup(s, lang) {
   return out + esc(s.text.slice(cursor));
 }
 let memo = {key: '', markup: ''};
+/**
+ * Content fingerprint of a transcript (FNV-1a over its text). The episode record is rewritten every few
+ * seconds while playing (position), so its revision cannot key the rendered transcript: that would rebuild
+ * thousands of lines, and drop highlights and revealed translations, on every pause.
+ */
+const signatures = new WeakMap();
+function docSignature(doc) {
+  let sig = signatures.get(doc);
+  if (sig) return sig;
+  let h = 0x811c9dc5;
+  const mix = text => { for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193); h = Math.imul(h ^ 0x1f, 0x01000193); };
+  for (const s of doc.segments) { mix(s.text); mix(s.translation ?? '\u0000'); mix(s.speaker ?? ''); h = Math.imul(h ^ Math.round(s.start * 100), 0x01000193); }
+  sig = `${doc.segments.length}.${doc.language}.${doc.targetLanguage || ''}.${doc.translationProvider || ''}.${(h >>> 0).toString(36)}`;
+  signatures.set(doc, sig);
+  return sig;
+}
 function transcriptMarkup(e) {
   const doc = e.doc, r = prefs.reader, q = ui.q.trim().toLocaleLowerCase();
-  const key = [e.id, e.revision, r.layout, r.timestamps, r.speakers, q].join('|');
+  const key = [e.id, docSignature(doc), r.layout, r.timestamps, r.speakers, q].join('|');
   if (memo.key === key) return {key, markup: memo.markup};
   const tr = doc.targetLanguage, provider = doc.translationProvider;
   const credit = provider === 'google' ? '<a class="credit" href="https://translate.google.com" target="_blank" rel="noopener"><img src="./credits/google-translate/color-regular.png" alt="powered by Google Translate" height="16"></a>' : '';
@@ -67,6 +87,8 @@ function langBar(e) {
       : job?.kind === 'translate' ? html`<span class="lang-chip">${ring(job.progress)}${jobLabel(job)}</span>`
         : html`<button type="button" class="btn small" data-act="process" data-id="${e.id}" data-kind="translate">${icon('translate')}Translate</button>`}
     <span class="grow"></span>
+    <button type="button" class="chip study-chip ${prefs.reader.pauseLines ? 'on' : ''}" data-act="reader-pause-lines" aria-pressed="${String(prefs.reader.pauseLines)}" title="Pause after every line (L)">${icon('lines')}<span>Line by line</span></button>
+    ${doc.targetLanguage ? html`<button type="button" class="chip study-chip ${prefs.reader.hideTranslation ? 'on' : ''}" data-act="reader-hide-translation" aria-pressed="${String(prefs.reader.hideTranslation)}" title="Hide translations until tapped (T)">${icon(prefs.reader.hideTranslation ? 'eyeOff' : 'eye')}<span>${prefs.reader.hideTranslation ? 'Translation hidden' : 'Hide translation'}</span></button>` : ''}
     ${ui.search ? html`<label class="filter-field">${icon('search')}<input id="reader-q" type="search" value="${ui.q}" placeholder="Find in transcript" data-input="reader-q" aria-label="Find in transcript"></label>` : ''}
   </div>`;
 }
@@ -91,13 +113,18 @@ function transport(e) {
       <span class="time" id="t-left">-${clock((media.duration || 0) - media.currentTime)}</span>
     </div>
     <div class="controls">
-      <button type="button" class="chip" data-act="reader-speed" aria-label="Playback speed">${player.rate}×</button>
-      <button type="button" class="icon-btn big" data-act="skip" data-dir="-1" aria-label="Skip back">${icon('back')}</button>
+      <button type="button" class="chip" data-act="reader-speed" aria-label="${player.rate}× playback speed">${player.rate}×</button>
+      ${e.doc && prefs.reader.pauseLines
+        ? html`<button type="button" class="icon-btn big" data-act="reader-line" data-step="-1" aria-label="Previous line" title="Previous line (↑)">${icon('left')}</button>`
+        : html`<button type="button" class="icon-btn big" data-act="skip" data-dir="-1" aria-label="Skip back">${icon('back')}</button>`}
       <button type="button" class="play-btn big" data-act="toggle" aria-label="${media.paused ? 'Play' : 'Pause'}" ${e.audio || e.audioUrl ? '' : 'disabled'}>${icon(media.paused ? 'play' : 'pause')}</button>
-      <button type="button" class="icon-btn big" data-act="skip" data-dir="1" aria-label="Skip forward">${icon('forward')}</button>
-      <button type="button" class="chip ${sleeping ? 'on' : ''}" data-act="reader-sleep" aria-label="Sleep timer">${icon('timer')}${sleeping}</button>
+      ${e.doc && prefs.reader.pauseLines
+        ? html`<button type="button" class="icon-btn big" data-act="reader-line" data-step="1" aria-label="Next line" title="Next line (↓)">${icon('right')}</button>`
+        : html`<button type="button" class="icon-btn big" data-act="skip" data-dir="1" aria-label="Skip forward">${icon('forward')}</button>`}
+      <button type="button" class="chip ${sleeping ? 'on' : ''}" data-act="reader-sleep" aria-label="Sleep timer ${sleeping}">${icon('timer')}${sleeping}</button>
     </div>
     <div class="controls secondary">
+      ${e.doc ? iconBtn('replay', 'Replay this line (R)', 'reader-line', {step: 0}) : ''}
       ${iconBtn('bookmark', 'Bookmark this moment', 'reader-bookmark')}
       ${iconBtn('loop', player.loop.b !== null ? 'Clear loop' : player.loop.a !== null ? 'Set loop end' : 'Loop a passage', player.loop.b !== null ? 'reader-loop-clear' : 'reader-loop', {}, player.loop.a !== null ? 'on' : '')}
       ${iconBtn('volume', 'Clarity', 'reader-clarity', {}, player.clarity.skip || player.clarity.level ? 'on' : '')}
@@ -112,7 +139,7 @@ function render() {
   const e = current();
   if (!e) return html`<div class="page">${empty('headphones', 'Nothing playing.', html`<a class="btn primary" href="#/library/new">${icon('library')}Open library</a>`)}</div>`;
   const t = markupOrEmpty(e);
-  return html`<div class="reader layout-${prefs.reader.layout}" style="--reader-size:${prefs.reader.size}px">
+  return html`<div class="reader layout-${prefs.reader.layout} ${prefs.reader.hideTranslation ? 'veil-tr' : ''}" style="--reader-size:${prefs.reader.size}px">
     <header class="reader-top">
       ${iconBtn('down', 'Close player', 'back', {}, 'reader-close')}
       <button type="button" class="reader-title" data-act="episode" data-id="${e.id}"><span class="kicker">${showTitle(e)}</span><span>${e.title}</span></button>
@@ -152,6 +179,7 @@ function tick(m) {
   const doc = current()?.doc, box = document.querySelector('#transcript');
   if (!doc || !box) return;
   const t = m.currentTime, active = activeSegments(doc, t);
+  autoPause(m, doc.segments, t);
   for (const el of box.querySelectorAll('.seg.on')) if (!active.includes(Number(el.dataset.i))) { el.classList.remove('on'); for (const w of el.querySelectorAll('.heard,.now')) w.classList.remove('heard', 'now'); }
   for (const i of active) box.querySelector(`.seg[data-i="${i}"]`)?.classList.add('on');
   const i = active.at(-1) ?? -1, el = i >= 0 && box.querySelector(`.seg[data-i="${i}"]`);
@@ -170,6 +198,37 @@ function tick(m) {
   }
 }
 
+/** Line by line: pause when the line being heard ends, without clipping the start of the next one. */
+function autoPause(m, segments, t) {
+  if (!prefs.reader.pauseLines || m.paused || m.seeking || player.loop.b !== null) { if (m.paused || m.seeking) study.line = null; return; }
+  if (study.line === null) { study.line = lineToHear(segments, t); study.heard = null; return; }
+  const line = segments[study.line];
+  if (!line || t < line.end) return;
+  const heard = study.line, following = segments[heard + 1];
+  study.line = null;
+  m.pause();
+  // seek() re-enters tick(); remember the finished line afterwards so Replay repeats it, not the next one.
+  if (following && t > following.start) seek(following.start);
+  study.heard = heard;
+}
+/** The line a study command refers to: the one just finished while still parked at its end, else the one at the playhead. */
+function currentLine(doc) {
+  const t = media.currentTime, heard = doc.segments[study.heard];
+  if (heard && media.paused && t >= heard.end - 0.5 && t <= Math.max(heard.end + 0.6, (doc.segments[study.heard + 1]?.start ?? 0) + 0.05)) return study.heard;
+  return lineIndexAt(doc.segments, t);
+}
+/** Marks saved words in the rendered transcript; a cheap DOM pass instead of rebuilding the markup. */
+let marked = '';
+function markSavedWords() {
+  const box = document.querySelector('#transcript'), doc = current()?.doc;
+  if (!box || !doc) return;
+  const stamp = `${box.dataset.sig}|${wordsRevision()}`;
+  if (stamp === marked && box.dataset.marked === stamp) return;
+  const forms = savedForms(unknown(doc.language) ? prefs.source : doc.language);
+  for (const w of box.querySelectorAll('.w[data-side="src"]')) w.classList.toggle('saved', forms.size > 0 && forms.has(w.textContent.toLocaleLowerCase()));
+  marked = box.dataset.marked = stamp;
+}
+
 function stopFollowing() {
   if (!ui.follow) return;
   ui.follow = false;
@@ -183,13 +242,20 @@ function lookupBubble() {
   const l = ui.lookup, p = providerOf('translation');
   const needsConsent = ui.lookupConsent !== lookupConsentToken();
   const relayRequired = p.id === 'deepl' && needsDeepLRelay(prefs.translation.endpoint);
+  const saved = l.target && findWord(l.word, l.source, l.target);
+  const edition = String(l.target || 'en').split('-')[0];
+  const dictionary = /^[a-z]{2,3}$/.test(edition) ? `https://${edition}.wiktionary.org/wiki/${encodeURIComponent(l.word.toLocaleLowerCase())}` : '';
   return html`<div class="bubble" style="top:${l.top}px;left:${l.left}px" role="dialog" aria-label="Look up ${l.word}">
     <div class="bubble-head"><strong lang="${l.source}">${l.word}</strong>${iconBtn('close', 'Close', 'lookup-close')}</div>
     <p class="muted small">${languageName(l.source)} → ${languageName(l.target)}</p>
     ${needsConsent ? html`<p class="small">${relayRequired ? "Sends words and your DeepL API key through Podlingua's Cloudflare relay to DeepL for this session. The relay does not store them. Your DeepL API allowance applies." : p.id === 'local' ? 'Uses the on-device translator (model downloads once).' : `Sends the word to ${p.name}.`}</p><button type="button" class="btn primary small" data-act="lookup-allow">${icon('translate')}Translate</button>`
-      : l.result === null ? html`<p>${ring(null)}</p>` : html`<p class="bubble-result" lang="${l.target}">${l.result}</p>${p.id === 'google' ? html`<small>Google Translate</small>` : ''}`}
-    ${l.at !== null ? html`<button type="button" class="btn ghost small" data-act="seek" data-at="${l.at}">${icon('play')}Play from here</button>` : ''}
-    <small class="fineprint">Machine translation, not a dictionary.</small>
+      : l.result === null ? html`<p>${ring(null)}</p>` : html`<p class="bubble-result ${l.failed ? 'muted small' : ''}" lang="${l.failed ? '' : l.target}">${l.result}</p>${p.id === 'google' ? html`<small>Google Translate</small>` : ''}`}
+    <div class="bubble-actions">
+      ${l.target ? html`<button type="button" class="btn small ${saved ? 'on' : 'primary'}" data-act="lookup-save" aria-pressed="${String(Boolean(saved))}">${icon(saved ? 'starFill' : 'star')}${saved ? 'Saved' : 'Save word'}</button>` : ''}
+      ${'speechSynthesis' in globalThis ? iconBtn('volume', `Hear “${l.word}”`, 'lookup-speak') : ''}
+      ${l.at !== null ? iconBtn('play', 'Play from here', 'seek', {at: l.at}) : ''}
+    </div>
+    <small class="fineprint">Machine translation. ${dictionary ? html`<a href="${dictionary}" target="_blank" rel="noopener noreferrer">Look up in Wiktionary</a>` : ''}</small>
   </div>`;
 }
 let lookupController = null;
@@ -203,12 +269,22 @@ async function runLookup() {
     const config = engineConfig('translation', {source: l.source, target: l.target, allowDownload: true, allowTranslationRelay: providerOf('translation').id === 'deepl' && needsDeepLRelay(prefs.translation.endpoint), allowCloud: providerOf('translation').id !== 'local'});
     const value = await lookup(l.word, l.source, l.target, config, {signal});
     if (ui.lookup === l) l.result = value;
-  } catch (error) { if (ui.lookup === l && !signal.aborted) l.result = error.message; }
+  } catch (error) { if (ui.lookup === l && !signal.aborted) { l.result = error.message; l.failed = true; } }
+  window.dispatchEvent(new Event('podlingua:render'));
+}
+/** Closes the bubble and, if looking the word up paused playback, carries on listening. */
+function closeLookup() {
+  const l = ui.lookup;
+  if (!l) return;
+  ui.lookup = null; lookupController?.abort(); globalThis.speechSynthesis?.cancel();
+  if (l.resume && media.paused) resume();
   window.dispatchEvent(new Event('podlingua:render'));
 }
 document.addEventListener('click', e => {
+  const veiled = prefs.reader.hideTranslation && e.target.closest?.('#transcript .seg:not(.shown) .tr');
+  if (veiled) { veiled.closest('.seg').classList.add('shown'); return; }
   const w = e.target.closest?.('#transcript .w');
-  if (!w) { if (ui.lookup && !e.target.closest('.bubble')) { ui.lookup = null; lookupController?.abort(); window.dispatchEvent(new Event('podlingua:render')); } return; }
+  if (!w) { if (ui.lookup && !e.target.closest('.bubble')) closeLookup(); return; }
   const doc = current()?.doc, seg = w.closest('.seg'), pane = document.querySelector('.read-pane');
   if (!doc || !pane) return;
   const s = doc.segments[Number(seg.dataset.i)], fromSource = w.dataset.side === 'src';
@@ -216,11 +292,71 @@ document.addEventListener('click', e => {
   // Reverse lookups need the spoken language; with "Detect" and no detected language there is none to translate into.
   const target = fromSource ? doc.targetLanguage || prefs.target : (unknown(doc.language) ? (unknown(prefs.source) ? '' : prefs.source) : doc.language);
   const rect = w.getBoundingClientRect(), box = pane.getBoundingClientRect();
-  ui.lookup = {word: w.textContent.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '') || w.textContent, source, target, result: null, at: w.dataset.s ? Number(w.dataset.s) : s.start,
-    top: rect.bottom - box.top + pane.scrollTop + 8, left: Math.max(8, Math.min(box.width - 280, rect.left - box.left - 20))};
-  if (!target) ui.lookup.result = 'Choose the spoken language (Settings › Languages) to look up translated words.';
+  // Looking a word up pauses the audio so nothing is missed; closing the bubble resumes it.
+  const wasPlaying = !media.paused || Boolean(ui.lookup?.resume);
+  if (!media.paused) media.pause();
+  ui.lookup = {word: w.textContent.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '') || w.textContent, source: unknown(source) ? '' : source, target, result: null, failed: false, resume: wasPlaying,
+    at: w.dataset.s ? Number(w.dataset.s) : s.start, context: fromSource ? s.text : s.translation || '', contextTranslation: fromSource ? s.translation || '' : s.text,
+    top: rect.bottom - box.top + pane.scrollTop + 8, left: Math.max(8, Math.min(box.width - Math.min(300, box.width - 16) - 8, rect.left - box.left - 20))};
+  if (!target) { ui.lookup.result = 'Choose the spoken language (Settings › Languages) to look up translated words.'; ui.lookup.failed = true; }
   window.dispatchEvent(new Event('podlingua:render'));
   if (target) runLookup();
+});
+
+/** Speaks text with the browser's built-in voices (no network service of ours involved). */
+export function speak(text, lang) {
+  const synth = globalThis.speechSynthesis;
+  if (!synth || !text) return;
+  synth.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  if (lang) utterance.lang = lang;
+  utterance.rate = 0.9;
+  synth.speak(utterance);
+}
+/** Previous (-1), replay (0) or next (+1) line, then keep playing from there. */
+function goToLine(step) {
+  const doc = current()?.doc;
+  if (!doc?.segments.length) return;
+  const i = stepLine(doc.segments, currentLine(doc), step, media.currentTime);
+  study.line = study.heard = null; ui.follow = true; lastSeg = -1;
+  seek(doc.segments[i].start);
+  if (media.currentSrc) resume();
+}
+/** Loops the line being heard, or clears the loop. */
+function toggleLineLoop() {
+  const doc = current()?.doc;
+  if (player.loop.b !== null) { clearLoop(); toast('Loop off'); return; }
+  const line = doc?.segments[Math.max(0, currentLine(doc))];
+  if (!line) return;
+  study.line = study.heard = null;
+  setLoop(line.start, line.end);
+  if (media.currentSrc) resume();
+  toast('Looping this line');
+}
+const shortcutsSheet = () => html`${closeBtn}<h2 class="sheet-title">${icon('info')}Keyboard shortcuts</h2>
+  <dl class="keys">${[['Space', 'Play or pause'], ['← →', 'Skip back or forward'], ['↑ ↓', 'Previous or next line'], ['R', 'Replay this line'], ['L', 'Pause after every line'], ['O', 'Loop this line'], ['T', 'Hide or show translations'], ['F', 'Find in transcript'], ['B', 'Bookmark this moment'], ['[ ]', 'Slower or faster'], ['?', 'This list']].map(([k, d]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${d}</dd></div>`)}</dl>`;
+document.addEventListener('keydown', e => {
+  if (!document.body.classList.contains('route-play') || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]') || e.target.closest('input,textarea,select,[contenteditable]')) return;
+  const doc = current()?.doc, key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const act = name => document.querySelector(`[data-act="${name}"]`)?.click();
+  if (key === 'Escape' && ui.lookup) closeLookup();
+  else if (key === '?') openSheet(shortcutsSheet);
+  else if (key === '[' || key === ']') {
+    const at = SPEEDS.indexOf(player.rate), from = at < 0 ? SPEEDS.indexOf(1) : at;
+    const to = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, from + (key === ']' ? 1 : -1)))];
+    setRate(to); toast(`Speed ${to}×`);
+  }
+  else if (key === 'b' && player.id) act('reader-bookmark');
+  else if (!doc) return;
+  else if (key === 'ArrowUp') goToLine(-1);
+  else if (key === 'ArrowDown') goToLine(1);
+  else if (key === 'r') goToLine(0);
+  else if (key === 'l') act('reader-pause-lines');
+  else if (key === 'o') toggleLineLoop();
+  else if (key === 't' && doc.targetLanguage) act('reader-hide-translation');
+  else if (key === 'f') act('reader-search');
+  else return;
+  e.preventDefault();
 });
 
 /* ---------- Small sheets ---------- */
@@ -255,15 +391,17 @@ const moreSheet = () => {
       ${['json', 'srt', 'vtt', 'text'].map(f => html`<button type="button" data-act="reader-export" data-format="${f}">${icon('download')}Export ${f === 'text' ? 'text' : f.toUpperCase()}</button>`)}` : ''}
     <button type="button" data-act="reader-import" data-id="${e.id}">${icon('file')}Import transcript file</button>
     <button type="button" data-act="sheet-bookmarks" data-id="${e.id}">${icon('bookmark')}Bookmarks</button>
+    <button type="button" class="hide-touch" data-act="reader-shortcuts">${icon('info')}Keyboard shortcuts</button>
   </div>`;
 };
 
 on('click', {
-  seek(el) { seek(Number(el.dataset.at)); if (media.paused && media.currentSrc) media.play().catch(() => {}); ui.follow = true; lastSeg = -1; if (el.dataset.close) closeSheet(); },
+  seek(el) { if (ui.lookup) ui.lookup.resume = false; study.line = study.heard = null; seek(Number(el.dataset.at)); if (media.paused && media.currentSrc) media.play().catch(() => {}); ui.follow = true; lastSeg = -1; if (el.dataset.close) closeSheet(); },
   'reader-search': () => { ui.search = !ui.search; if (!ui.search) ui.q = ''; window.dispatchEvent(new Event('podlingua:render')); requestAnimationFrame(() => document.querySelector('#reader-q')?.focus()); },
   'reader-follow': () => { ui.follow = true; lastSeg = -1; window.dispatchEvent(new Event('podlingua:render')); tick(media); },
   'reader-options': () => openSheet(optionsSheet),
   'reader-more': () => openSheet(moreSheet),
+  'reader-shortcuts': () => openSheet(shortcutsSheet),
   'reader-speed': () => openSheet(speedSheet),
   'reader-sleep': () => openSheet(sleepSheet),
   'reader-clarity': () => openSheet(claritySheet),
@@ -279,7 +417,22 @@ on('click', {
   async 'reader-next'() { if (!await next()) toast('Queue is empty'); },
   'reader-export': el => { const e = current(), f = el.dataset.format; downloadBlob(new Blob([exportTranscript(e.doc, f)], {type: f === 'json' ? 'application/json' : 'text/plain;charset=utf-8'}), `${e.title}.${f === 'text' ? 'txt' : f}`); closeSheet(); },
   async 'reader-import'(el) { const [file] = await pickFiles({accept: '.json,.srt,.vtt'}); if (!file) return; await library.importTranscript(file, el.dataset.id); closeSheet(); toast('Transcript added'); },
-  'lookup-close': () => { ui.lookup = null; lookupController?.abort(); window.dispatchEvent(new Event('podlingua:render')); },
+  'lookup-close': () => closeLookup(),
+  async 'lookup-save'() {
+    const l = ui.lookup, e = current();
+    if (!l) return;
+    const saved = findWord(l.word, l.source, l.target);
+    if (saved) { await removeWord(saved.id); toast(`Removed “${l.word}”`); }
+    else {
+      await saveWord({word: l.word, source: l.source, target: l.target, translation: l.failed || l.result === null ? '' : l.result, context: l.context, contextTranslation: l.contextTranslation, episodeId: e.id, episodeTitle: e.title, at: l.at});
+      toast(`Saved “${l.word}”`, {action: {label: 'Words', run: () => { location.hash = '#/words'; }}});
+    }
+    window.dispatchEvent(new Event('podlingua:render'));
+  },
+  'lookup-speak': () => speak(ui.lookup.word, ui.lookup.source),
+  'reader-pause-lines': () => { savePrefs({reader: {pauseLines: !prefs.reader.pauseLines}}); study.line = study.heard = null; toast(prefs.reader.pauseLines ? 'Line by line: playback pauses after each line' : 'Line by line off'); },
+  'reader-hide-translation': () => { savePrefs({reader: {hideTranslation: !prefs.reader.hideTranslation}}); for (const el of document.querySelectorAll('#transcript .seg.shown')) el.classList.remove('shown'); },
+  'reader-line': el => goToLine(Number(el.dataset.step)),
   'lookup-allow': () => { ui.lookupConsent = lookupConsentToken(); window.dispatchEvent(new Event('podlingua:render')); runLookup(); },
 });
 on('input', {
@@ -298,7 +451,7 @@ on('change', {
 
 export default {
   render, tick, title: () => current()?.title || 'Player',
-  mounted() { tick(media); },
-  enter() { ui.follow = true; lastSeg = -1; },
-  leave() { ui.lookup = null; lookupController?.abort(); },
+  mounted() { tick(media); markSavedWords(); },
+  enter() { ui.follow = true; lastSeg = -1; study.line = study.heard = null; },
+  leave() { if (ui.lookup) { ui.lookup.resume = false; closeLookup(); } },
 };

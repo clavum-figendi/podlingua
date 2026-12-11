@@ -10,16 +10,19 @@ An **unofficial, independent browser podcast manager** with the transcription/tr
 
 ## Using it
 
-Three tabs and a player — **Listen**, **Discover**, **Library** — plus **Settings** (a gear). On phones they sit in a bottom tab bar; on larger screens in a left rail.
+Four tabs and a player — **Listen**, **Discover**, **Library**, **Words** — plus **Settings** (a gear). On phones they sit in a bottom tab bar; on larger screens in a left rail.
 
 - **Listen** starts with a one-line demo of read-along and a language pair (what you listen to → what you read in). Afterwards it shows *Continue*, *Up next*, *New* episodes and your shows.
-- **Discover** has one search box: type a show or topic to search Apple Podcasts, fyyd or Podcast Index, or paste a feed or website link to follow it directly. Top charts for your country load when you open it; topic chips are tuned to the language you are learning. Tap a result to look inside before following.
+- **Discover** has one search box: type a show or topic to search Apple Podcasts, fyyd or Podcast Index, or paste a feed or website link to follow it directly. Top charts load when you open it, by default from the country where the language you listen to is spoken (one tap switches to your own country); topic chips are tuned to the language you are learning. Tap a result to look inside before following.
 - **Library** groups Shows, New, Queue, Saved, Loved, History, Files and All, with filter, sort, hide-played and multi-select (queue, download, mark played, love, archive, transcribe, delete). The ⋯ menu adds files, folders, transcripts, OPML and batch processing.
 - **Every episode** opens a sheet with Play / Read along, labelled icon actions, and two status rows: *Transcript* and *Translation*. **Read along** asks only what it needs — spoken language, target language, publisher transcript vs. speech recognition, and *This device* vs. *Online* — then runs download → transcript → translation in the background. The Start button states what will happen (model download or which service receives data); pressing it is the consent.
 - **The player** keeps a mini bar while you browse. Opened, it shows the transcript beside the controls: the line being heard is swept with a highlighter (word-accurate when the transcript has word timings), the view follows the audio until you scroll, and tapping any word in either language gives a machine-translation lookup with *Play from here*. Speed, sleep timer, bookmarks, A/B loop, clarity (silence skipping, quiet-speech boost), chapters, next-in-queue, picture-in-picture and export are one tap away.
+- **Study tools in the player.** *Line by line* pauses after every transcript line (the skip buttons become previous / next line, and a replay button repeats the line just heard); *Hide translation* blurs translations until a line is tapped, for listening first and checking afterwards. Looking a word up pauses the audio and resumes when the bubble closes; the bubble can speak the word (the browser's built-in voices), open it in Wiktionary and **save** it. Saved words are underlined in every transcript. Keyboard: ↑/↓ lines, R replay, L line by line, O loop this line, T translations, F find, B bookmark, [ ] speed, ? for the list.
+- **Words** lists saved words with their sentence, meaning and episode, and schedules short flashcard reviews (spaced repetition in six steps: 1, 3, 7, 16, 35 and 90 days; *Again* brings a card back in ten minutes). A card can replay its sentence from the episode and stops at the end of the line. Words export as an Anki-importable text file or CSV, travel in the library backup, and stay in this browser otherwise. Listen shows how many are due.
+- **Phrase search.** The Library filter also searches inside every transcript and translation; tapping a line plays the episode from there.
 - **Settings** shows only appearance, languages, where processing runs, skip lengths, offline mode, storage and backup. Everything technical — providers, models, endpoints and session-only keys, the on-device model library, the provider guide, limits, automation, queue policy, proxy, directory keys, gpodder/Nextcloud sync, private feeds, feed-file import and history resets — lives under **Advanced**.
 
-Interface type is Atkinson Hyperlegible Next (UI) and Literata (reading), both OFL-1.1 and bundled; icons are original. Light, dark and system themes, keyboard focus, reduced motion and 390 px phones are supported. Keyboard: Space play/pause, ←/→ skip, / search.
+Interface type is Atkinson Hyperlegible Next (UI) and Literata (reading), both OFL-1.1 and bundled; icons are original. Light, dark and system themes, keyboard focus, reduced motion and 390 px phones are supported. Keyboard: Space play/pause, ←/→ skip, / search (more in the player, see above).
 
 ## What it does
 
@@ -98,7 +101,7 @@ Deleting the local library does not delete remote provider jobs or uploaded file
 
 ## Browser vs Android fork: parity boundary
 
-The discovered project is `/home/hermes/projects/AntennaPod`, version `3.12.1-transcript.3`, based on upstream AntennaPod commit `b2766f04f56a1788e2f82f20591c490a1c6f11d3`. It was left untouched. This repository publishes the web adaptation's complete editable source, not that Android fork's source or APK.
+The Android fork (kept in a separate, private working copy) is version `3.12.1-transcript.3`, based on upstream AntennaPod commit `b2766f04f56a1788e2f82f20591c490a1c6f11d3`. It was left untouched. This repository publishes the web adaptation's complete editable source, not that Android fork's source or APK.
 
 | Android feature | Browser counterpart / limit |
 |---|---|

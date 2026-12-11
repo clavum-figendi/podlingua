@@ -78,6 +78,12 @@ const paths = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
   quote: '<path d="M5 17.5c2-1 3-3 3-5.5H5V6.5h5V12c0 3.5-1.7 6-5 7.5zM14 17.5c2-1 3-3 3-5.5h-3V6.5h5V12c0 3.5-1.7 6-5 7.5z"/>',
   pip: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11.5" width="7" height="5.5" rx="1" fill="currentColor"/>',
+  words: '<rect x="3.5" y="6.5" width="13" height="13" rx="2.5"/><path d="M7.5 3.5h10a3 3 0 0 1 3 3v10M7 11h6M7 15h4"/>',
+  star: '<path d="m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/>',
+  starFill: '<path d="m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/>',
+  eyeOff: '<path d="M4 4l16 16M9.9 5.8A9 9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-3 3.7M6.2 7.6A15.600 15.600 0 0 0 2.500 12S6 18.500 12 18.500c1.300 0 2.500-.300 3.600-.800"/><path d="M9.900 9.900a3 3 0 0 0 4.200 4.200"/>',
+  lines: '<path d="M4 6h10M4 12h16M4 18h7"/><rect x="16.500" y="15.500" width="1.200" height="5" fill="currentColor"/><rect x="19.300" y="15.500" width="1.200" height="5" fill="currentColor"/>',
+  replay: '<path d="M4.500 12a7.500 7.500 0 1 0 2.300-5.400"/><path d="M4.500 3.500V8H9"/><path d="M10.500 9.500v5l4-2.500z" fill="currentColor"/>',
   expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
 };
 

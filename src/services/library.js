@@ -1,6 +1,7 @@
 import {getEpisode, saveEpisode, deleteEpisode, listEpisodes} from '../storage.js';
 import * as catalog from '../catalog.js';
 import {ensurePersistent} from './durability.js';
+import {loadWords, importWords} from './words.js';
 import {fetchFeed, fetchResource, parseFeed, parseOPML, exportOPML, parseChapters, safeUrl} from '../podcasts.js';
 import {discoverWebsite} from '../discovery-extra.js';
 import {parseTranscript} from '../core.js';
@@ -170,7 +171,7 @@ export async function importFeedFile(file, url) {
 }
 
 export async function backupBlob(includeAudio) {
-  return createBackup({episodes: await listEpisodes(), subscriptions: await catalog.listSubscriptions(), state: await catalog.getAppState()}, includeAudio);
+  return createBackup({episodes: await listEpisodes(), subscriptions: await catalog.listSubscriptions(), state: await catalog.getAppState(), words: await loadWords()}, includeAudio);
 }
 function automationLock(fn) {
   if(!globalThis.navigator?.locks)throw new Error('Safe restore and automation require browser Web Locks support.');
@@ -192,6 +193,7 @@ export async function restoreBackup(file) {
     for (const feed of data.subscriptions) await catalog.saveSubscription(feed);
     for (const episode of data.episodes) { const existing = await getEpisode(episode.id); await saveEpisode({...existing, ...episode, revision: existing?.revision}); }
     await catalog.setAppState(data.state);
+    if (data.words.length) await importWords(data.words);
     return data;
   } finally { await reload(); }
   });

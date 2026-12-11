@@ -18,7 +18,11 @@ export function toast(message, {error = false, action, timeout = error ? 9000 : 
   const close = Object.assign(document.createElement('button'), {type: 'button', className: 'icon-btn', title: 'Dismiss'});
   close.innerHTML = String(icon('close', 'Dismiss')); close.onclick = () => el.remove();
   el.append(close);
+  // A burst of messages must not bury the screen: identical ones are replaced and only the newest three stay.
+  for (const old of toasts.children) if (old.dataset.text === message) old.remove();
+  el.dataset.text = message;
   toasts.append(el);
+  while (toasts.children.length > 3) toasts.firstElementChild.remove();
   setTimeout(() => el.remove(), timeout);
 }
 

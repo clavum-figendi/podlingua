@@ -56,3 +56,19 @@ export async function mockNetwork(target) {
     return route.fulfill({headers: cors, json: {translatedText: q.map(text => map[text] || `[en] ${text}`)}});
   });
 }
+
+/** Follows the fixture show, takes the publisher transcript, translates it online and opens the reader. */
+export async function openTranslatedEpisode(page, app = '/podlingua/') {
+  await mockNetwork(page.context());
+  await page.goto(app + '#/discover');
+  await page.fill('#discover-q', FEED); await page.keyboard.press('Enter');
+  await page.locator('.ep-main').first().click();
+  await page.locator('#sheet [data-act="process"][data-kind="asr"]').click();
+  await page.locator('#sheet').getByLabel('Translate into').selectOption('en');
+  await page.locator('input[data-change="flow-engine"][data-kind="translation"][value="online"]').check({force: true});
+  await page.locator('select[data-change="flow-provider"]').selectOption('libretranslate');
+  await page.locator('[data-act="flow-start"]').click();
+  await page.locator('#sheet .step-done').nth(1).waitFor();
+  await page.locator('#sheet [data-act="sheet-read"]').click();
+  await page.locator('#transcript .seg').nth(2).waitFor();
+}

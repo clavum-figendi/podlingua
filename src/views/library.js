@@ -1,4 +1,4 @@
-import {html, on, go, pickFiles, downloadBlob} from '../ui/dom.js';
+import {html, on, go, pickFiles, downloadBlob, clock} from '../ui/dom.js';
 import {icon} from '../ui/icons.js';
 import {episodeRow, feedTile, empty, iconBtn} from '../ui/parts.js';
 import {toast, ask, openSheet, closeSheet} from '../ui/feedback.js';
@@ -8,6 +8,7 @@ import {enqueue} from '../services/jobs.js';
 import {engineConfig, providerOf, prefs, languageName} from '../services/prefs.js';
 import {load} from '../services/player.js';
 import {needsDeepLRelay} from '../engines.js';
+import {searchTranscripts} from '../core.js';
 
 const TABS = [
   ['shows', 'library', 'Shows'], ['new', 'inbox', 'New'], ['queue', 'queue', 'Queue'], ['saved', 'saved', 'Saved'],
@@ -41,13 +42,27 @@ function toolbar(count) {
     ${iconBtn('close', 'Done selecting', 'select-mode')}
   </div>`;
   return html`<div class="toolbar">
-    <label class="filter-field">${icon('search')}<input type="search" placeholder="Filter" value="${ui.q}" data-input="lib-q" aria-label="Filter episodes"></label>
+    <label class="filter-field">${icon('search')}<input type="search" placeholder="Filter, or find a phrase" value="${ui.q}" data-input="lib-q" aria-label="Filter episodes or find a phrase in transcripts"></label>
     ${ui.tab !== 'queue' && ui.tab !== 'history' ? html`<label class="select-icon" title="Sort">${icon('sort')}<select data-change="lib-sort" aria-label="Sort">${[['newest', 'Newest'], ['oldest', 'Oldest'], ['title', 'Title'], ['duration', 'Shortest']].map(([v, t]) => html`<option value="${v}" ${ui.sort === v ? 'selected' : ''}>${t}</option>`)}</select></label>` : ''}
     ${ui.tab !== 'new' && ui.tab !== 'history' ? iconBtn('eye', ui.hidePlayed ? 'Show played' : 'Hide played', 'lib-hide-played', {}, ui.hidePlayed ? 'on' : '') : ''}
     ${ui.tab === 'queue' ? html`${iconBtn('play', 'Play queue', 'queue-play')}${iconBtn('shuffle', 'Shuffle', 'queue-shuffle')}${iconBtn('trash', 'Clear queue', 'queue-clear')}` : ''}
     ${ui.tab === 'files' ? html`${iconBtn('upload', 'Add audio', 'import-audio')}${iconBtn('file', 'Import transcript', 'import-transcript')}` : ''}
     ${iconBtn('select', 'Select', 'select-mode')}
   </div>`;
+}
+
+/** Lines from any transcript that contain the filter text: tap one to hear it. */
+function phraseHits() {
+  const hits = searchTranscripts(store.episodes, ui.q, 20);
+  if (!hits.length) return '';
+  const emphasise = (text, h, side) => h.side !== side ? text : html`${text.slice(0, h.at)}<mark>${text.slice(h.at, h.at + h.length)}</mark>${text.slice(h.at + h.length)}`;
+  return html`<section class="phrases"><div class="section-head"><h2>${icon('quote')}In transcripts</h2></div>
+    ${hits.map(h => html`<button type="button" class="phrase" data-act="phrase-open" data-id="${h.id}" data-at="${h.start}">
+      <span class="phrase-text">${emphasise(h.text, h, 'text')}</span>
+      ${h.translation ? html`<span class="phrase-tr">${emphasise(h.translation, h, 'translation')}</span>` : ''}
+      <span class="phrase-meta">${icon('play')}${clock(h.start)} · ${h.title}</span>
+    </button>`)}
+    ${hits.length === 20 ? html`<p class="fineprint">Showing the first 20 lines. Type more to narrow it down.</p>` : ''}</section>`;
 }
 
 function render(tab = ui.tab) {
@@ -62,12 +77,13 @@ function render(tab = ui.tab) {
       ${feeds.length ? html`<div class="grid-tiles">${feeds.map(f => feedTile(f))}</div>` : empty('library', 'No shows yet.', html`<a class="btn primary" href="#/discover">${icon('search')}Find a podcast</a>`)}
     </div>`;
   }
-  const list = episodesFor(tab), page = list.slice(0, ui.limit);
+  const list = episodesFor(tab), page = list.slice(0, ui.limit), phrases = phraseHits();
   return html`<div class="page">${head}${tabBar}${toolbar(list.length)}
     ${page.length ? html`<div class="list-eps">${page.map(e => episodeRow(e, {selecting: ui.selecting, selected: ui.selected.has(e.id), queueControls: tab === 'queue' && !ui.selecting, showFeed: tab !== 'files'}))}</div>
       ${list.length > ui.limit ? html`<button type="button" class="btn ghost wide" data-act="lib-more">${icon('down')}Show more (${list.length - ui.limit})</button>` : ''}`
-    : empty(TABS.find(([id]) => id === tab)[1], ui.q ? 'Nothing matches.' : {queue: 'Your queue is empty. Tap + on any episode.', new: 'All caught up.', saved: 'Downloaded episodes appear here.', favorites: 'Tap ♡ on an episode to keep it here.', history: 'Episodes you play appear here.', files: 'Add your own audio or video files.', all: 'No episodes yet.'}[tab],
+    : phrases ? '' : empty(TABS.find(([id]) => id === tab)[1], ui.q ? 'Nothing matches.' : {queue: 'Your queue is empty. Tap + on any episode.', new: 'All caught up.', saved: 'Downloaded episodes appear here.', favorites: 'Tap ♡ on an episode to keep it here.', history: 'Episodes you play appear here.', files: 'Add your own audio or video files.', all: 'No episodes yet.'}[tab],
       tab === 'files' ? html`<button type="button" class="btn primary" data-act="import-audio">${icon('upload')}Add audio</button>` : '')}
+    ${phrases}
   </div>`;
 }
 
@@ -116,6 +132,7 @@ on('click', {
   'import-audio': async () => importFiles(await pickFiles({accept: 'audio/*,video/*,.mp3,.m4a,.m4b,.ogg,.opus,.wav,.flac', multiple: true})),
   'import-folder': async () => importFiles(await pickFiles({multiple: true, directory: true})),
   'import-transcript': async () => { const [file] = await pickFiles({accept: '.json,.srt,.vtt'}); if (!file) return; const saved = await library.importTranscript(file); closeSheet(); toast('Transcript imported'); await load(saved.id); go('play'); },
+  async 'phrase-open'(el) { await load(el.dataset.id, {at: Number(el.dataset.at), play: true}); go('play'); },
   'batch-transcribe': () => batch('asr'),
   'batch-translate': () => batch('translation'),
   'opml-import': async () => { const [file] = await pickFiles({accept: '.opml,.xml'}); if (!file) return; closeSheet(); toast('Importing subscriptions…'); const {count, errors} = await library.importOPML(file); toast(`${count} shows added${errors.length ? `, ${errors.length} failed` : ''}`, {error: !!errors.length && !count}); },

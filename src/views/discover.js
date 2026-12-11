@@ -6,7 +6,7 @@ import {store} from '../services/store.js';
 import {prefs, languageName} from '../services/prefs.js';
 import * as library from '../services/library.js';
 import {searchPodcasts, discoverPodcasts} from '../podcasts.js';
-import {searchFyyd, searchPodcastIndex} from '../discovery-extra.js';
+import {searchFyyd, searchPodcastIndex, storeForLanguage} from '../discovery-extra.js';
 import {indexKeys} from './settings.js';
 
 const retry = () => request(state.q.trim() ? (library.isUrlInput(state.q) ? 'address' : 'search') : 'top', state.q);
@@ -16,8 +16,12 @@ window.addEventListener('podlingua:relay-enabled', () => { if (state.status === 
 export const relayOffer = code => code === 'FEED_NETWORK_BLOCKED' && store.state.settings.relayFallback !== true ? html`<button type="button" class="btn small primary" data-act="relay-enable">${icon('zap')}Use relay</button>` : '';
 
 const DIRECTORIES = [['apple', 'Apple'], ['fyyd', 'fyyd'], ['podcastindex', 'Podcast Index']];
-const state = {q: '', directory: 'apple', status: 'idle', message: '', results: [], choices: [], top: null, topCountry: '', controller: null, serial: 0};
-const country = () => (store.state.settings.country || (globalThis.navigator?.language?.split('-')[1]) || 'US').toUpperCase();
+const state = {q: '', directory: 'apple', status: 'idle', message: '', results: [], choices: [], top: null, topCountry: '', controller: null, serial: 0, region: 'language'};
+const home = () => (store.state.settings.country || (globalThis.navigator?.language?.split('-')[1]) || 'US').toUpperCase();
+/** Charts and Apple search come from where the listening language is spoken, unless the user switches to their own country. */
+const languageStore = () => storeForLanguage(prefs.source);
+const country = () => state.region === 'language' && languageStore() ? languageStore() : home();
+const regionName = code => { try { return new Intl.DisplayNames([navigator.language || 'en'], {type: 'region'}).of(code) || code; } catch { return code; } };
 
 function topics() {
   // With "Detect", the listening language is unknown; the reading language is the one already known, so don't suggest it.
@@ -72,7 +76,8 @@ function render() {
     ${state.choices.length ? html`<section><h2 class="section-title">${icon('rss')}Feeds on this site</h2><div class="list">${state.choices.map(c => html`<button type="button" class="row-btn" data-act="subscribe" data-url="${c.url}">${icon('rss')}<span class="grow">${c.title}</span>${icon('plus')}</button>`)}</div></section>` : ''}
     ${showingResults ? html`<section><div class="grid-tiles">${state.results.map(f => feedTile(f, {subscribed: false}))}</div></section>` : html`
       <div class="chips topics">${topics().map(t => html`<button type="button" class="chip" data-act="discover-topic" data-id="${t}">${t}</button>`)}</div>
-      <section><div class="section-head"><h2>${icon('stats')}Top in ${new Intl.DisplayNames([navigator.language || 'en'], {type: 'region'}).of(country()) || country()}</h2></div>
+      <section><div class="section-head"><h2>${icon('stats')}Top in ${regionName(country())}</h2>
+        ${languageStore() && languageStore() !== home() ? html`<div class="chips" role="radiogroup" aria-label="Charts from">${[['language', languageStore()], ['home', home()]].map(([id, code]) => html`<button type="button" role="radio" class="chip ${state.region === id ? 'on' : ''}" aria-checked="${String(state.region === id)}" data-act="discover-region" data-id="${id}">${regionName(code)}</button>`)}</div>` : ''}</div>
       ${state.top ? html`<div class="grid-tiles">${state.top.map(f => feedTile(f, {subscribed: false}))}</div>` : loading ? '' : html`<button type="button" class="btn" data-act="discover-top">${icon('refresh')}Load charts</button>`}</section>`}
   </div>`;
 }
@@ -93,6 +98,7 @@ on('click', {
   'relay-enable': async () => { await library.saveSettings({relayFallback: true}); toast('Relay on for blocked podcasts'); window.dispatchEvent(new Event('podlingua:relay-enabled')); },
   'discover-retry': () => retry(),
   'discover-top': () => request('top'),
+  'discover-region': el => { state.region = el.dataset.id; request('top'); },
 });
 
 export default {

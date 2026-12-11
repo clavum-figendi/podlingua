@@ -65,6 +65,7 @@ export async function load(id, {play = false, at} = {}) {
   objectURL = '';
   resetClarity();
   Object.assign(player, {id, error: '', hasVideo: false, loop: {a: null, b: null}});
+  stopAt = null;
   finished = false;
   sourceURL = episode.audio ? (objectURL = URL.createObjectURL(episode.audio)) : episode.audioUrl ? safePodcastURL(episode.audioUrl) : '';
   if (sourceURL) media.src = sourceURL; else media.removeAttribute('src');
@@ -128,6 +129,22 @@ export function markLoop() {
   emit();
 }
 export const clearLoop = () => { player.loop = {a: null, b: null}; emit(); };
+/** Loops an exact passage (for example the current transcript line). */
+export function setLoop(a, b) {
+  if (!(b > a)) return;
+  player.loop = {a, b};
+  if (media.currentTime < a || media.currentTime >= b) media.currentTime = a;
+  emit();
+}
+let stopAt = null;
+/** Plays one passage of an episode and pauses at its end (saved-word context, line replay). */
+export async function playRange(id, a, b) {
+  await load(id, {at: a});
+  if (player.id !== id) return;
+  if (media.readyState >= 1) media.currentTime = a;
+  stopAt = b > a ? b : null;
+  await resume();
+}
 
 export async function addBookmark() {
   if (!player.id) throw new Error('Play an episode first.');
@@ -196,6 +213,7 @@ media.addEventListener('timeupdate', () => {
   lastMedia = t; lastWall = now;
   const {a, b} = player.loop;
   if (a !== null && b !== null && t >= b) { media.currentTime = a; return; }
+  if (stopAt !== null && t >= stopAt) { stopAt = null; media.pause(); }
   if (player.clarity.skip) { const gap = player.clarity.ranges.find(r => t >= r.start && t < r.end); if (gap) { media.currentTime = gap.end; return; } }
   const outro = Number(feedOf(current())?.skipOutro) || 0;
   if (!media.paused && !finished && outro > 0 && media.duration > outro && t >= media.duration - outro) { media.pause(); ended(); }
@@ -205,7 +223,7 @@ media.addEventListener('timeupdate', () => {
   tick();
 });
 media.addEventListener('play', () => { finished = false; lastMedia = media.currentTime; lastWall = performance.now(); channel?.postMessage({type: 'playing', tabId}); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; emit(); });
-media.addEventListener('pause', () => { flush(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; emit(); });
+media.addEventListener('pause', () => { stopAt = null; flush(); if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; emit(); });
 media.addEventListener('seeked', () => { lastMedia = media.currentTime; lastWall = performance.now(); tick(); });
 media.addEventListener('ended', () => { ended(); });
 media.addEventListener('durationchange', tick);

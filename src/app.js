@@ -22,9 +22,11 @@ import preview from './views/preview.js';
 import reader from './views/reader.js';
 import settings from './views/settings.js';
 import stats from './views/stats.js';
+import wordsView from './views/words.js';
+import {onWords, loadWords} from './services/words.js';
 
-const routes = {home, discover, library: libraryView, show, preview, play: reader, settings, stats};
-const tabs = [['home', 'home', 'Listen'], ['discover', 'discover', 'Discover'], ['library', 'library', 'Library']];
+const routes = {home, discover, library: libraryView, show, preview, play: reader, settings, stats, words: wordsView};
+const tabs = [['home', 'home', 'Listen'], ['discover', 'discover', 'Discover'], ['library', 'library', 'Library'], ['words', 'words', 'Words']];
 
 document.querySelector('#app').innerHTML = String(html`
   <div class="shell">
@@ -100,13 +102,13 @@ function navigate() {
 
 function renderPlayer() {
   const e = current(), el = document.querySelector('#player');
-  el.hidden = !e || route.name === 'play';
+  el.hidden = !e || route.name === 'play' || (route.name === 'words' && route.args[0] === 'review');
   if (el.hidden) return;
   const running = jobs.find(j => j.status === 'running');
   patch(el, String(html`
     <div class="mini" data-key="mini">
       <span class="mini-progress"><i id="mini-progress"></i></span>
-      <button type="button" class="mini-open" data-act="read" data-id="${e.id}" aria-label="Open player and transcript">
+      <button type="button" class="mini-open" data-act="read" data-id="${e.id}" title="Open player and transcript">
         ${cover(coverOf(e), showTitle(e) || e.title, 'sm')}
         <span class="mini-text"><span class="mini-title">${e.title}</span><span class="mini-sub">${running ? html`${ring(running.progress)} ${running.message || 'Working'}` : player.error || showTitle(e)}</span></span>
       </button>
@@ -147,7 +149,7 @@ on('click', {
 });
 
 setBlockedHandler(id => openAudioHelp(id));
-onStore(render); onPrefs(render); onJobs(render); onPlayer(render); onOffline(render);
+onStore(render); onPrefs(render); onJobs(render); onPlayer(render); onOffline(render); onWords(render);
 onTick(m => { updateMini(m); routes[route.name].tick?.(m); });
 
 document.addEventListener('keydown', guard(async e => {
@@ -163,6 +165,7 @@ window.addEventListener('podlingua:render', render);
 library.startAutomation(error => toast(error.message, {error: true}));
 await reload().catch(error => toast(error.message, {error: true}));
 restoreJobs().catch(() => {});
+loadWords().catch(error => toast(error.message, {error: true}));
 if (rememberedKeysRemoved) toast('Saved API keys were removed from this browser for safety: other apps share this address. They work until you reload.');
 if (store.state.lastEpisodeId && store.byId.has(store.state.lastEpisodeId)) load(store.state.lastEpisodeId).catch(() => {});
 navigate();

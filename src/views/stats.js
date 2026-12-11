@@ -2,7 +2,10 @@ import {html, bytes} from '../ui/dom.js';
 import {icon} from '../ui/icons.js';
 import {iconBtn} from '../ui/parts.js';
 import {store} from '../services/store.js';
-import {computeStatistics} from '../parity.js';
+import {computeStatistics, listeningStreak} from '../parity.js';
+import {words} from '../services/words.js';
+import {isLearned} from '../vocabulary.js';
+
 
 const hours = seconds => { if (seconds > 0 && seconds < 60) return `${Math.round(seconds)} s`; const m = Math.round(seconds / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
@@ -34,6 +37,8 @@ function render() {
       <div class="stat"><span class="stat-value">${st.completionEvents}</span><span class="stat-label">${icon('played')}Finished</span></div>
       <div class="stat"><span class="stat-value">${hours(st.remainingSeconds)}</span><span class="stat-label">${icon('inbox')}Still to hear</span></div>
       <div class="stat"><span class="stat-value">${bytes(st.savedBytes)}</span><span class="stat-label">${icon('saved')}${st.savedEpisodes} saved</span></div>
+      <div class="stat"><span class="stat-value">${listeningStreak(st.daily)}</span><span class="stat-label">${icon('zap')}Day streak</span></div>
+      <a class="stat stat-link" href="#/words"><span class="stat-value">${words.length}</span><span class="stat-label">${icon('words')}Words · ${words.filter(isLearned).length} learned</span></a>
     </section>
     <section><h2 class="section-title">${icon('stats')}Last 30 days</h2>${dailyChart(st.daily)}</section>
     ${shows.length ? html`<section><h2 class="section-title">${icon('library')}By show</h2><ul class="hbars">${shows.map(g => html`<li><span class="hbar-label">${g.title}</span><span class="hbar"><i style="width:${(g.listeningSeconds / top * 100).toFixed(1)}%"></i></span><span class="hbar-value">${hours(g.listeningSeconds)}</span></li>`)}</ul></section>` : ''}

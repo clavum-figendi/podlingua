@@ -3,6 +3,7 @@ import {authenticatedFetch} from './connections.js';
 import {getEpisode,saveEpisode,episodeMetadataFields} from './storage.js';
 import {normalizeSubscription} from './catalog.js';
 import {normalizeDocument,parseTranscript} from './core.js';
+import {normalizeWord,MAX_WORDS} from './vocabulary.js';
 import {fetchRelayAudio,supportsAudioRelay} from './audio-relay-client.js';
 export function safePodcastURL(value){
   const u=new URL(value);
@@ -42,7 +43,7 @@ export async function createBackup(data,includeAudio=false){
     if(includeAudio&&episode.audio instanceof Blob){total+=episode.audio.size;if(total>MAX_BACKUP_AUDIO_BYTES)throw new Error('Audio backup exceeds 512 MB. Export fewer downloads at a time.');copy.audioPath=`audio/${index}.bin`;copy.audioMime=episode.audio.type;files[copy.audioPath]=new Uint8Array(await episode.audio.arrayBuffer());}
     episodes.push(copy);
   }
-  const manifest={format:'podlingua',version:1,exportedAt:new Date().toISOString(),includesAudio:includeAudio,episodes,subscriptions:(data.subscriptions||[]).map(s=>pick(s,subscriptionFields)),state:cleanState(data.state)};
+  const manifest={format:'podlingua',version:1,exportedAt:new Date().toISOString(),includesAudio:includeAudio,episodes,subscriptions:(data.subscriptions||[]).map(s=>pick(s,subscriptionFields)),state:cleanState(data.state),words:(Array.isArray(data.words)?data.words:[]).slice(0,MAX_WORDS).map(w=>normalizeWord(w)).filter(Boolean)};
   const metadata=strToU8(JSON.stringify(manifest));if(metadata.length>50*1024*1024)throw new Error('Backup metadata exceeds 50 MB.');files['library.json']=metadata;
   return new Blob([zipSync(files,{level:0})],{type:'application/zip'});
 }
@@ -70,7 +71,9 @@ export async function parseBackup(file){
   const state=cleanState(data.state);
   // Backup contents are data, not authority to contact a proxy or enable automation.
   delete state.settings.proxy;state.settings.allowProxy=false;state.settings.relayFallback=false;state.settings.autoDownload=false;state.settings.refreshMinutes=0;
-  return {episodes,subscriptions,state};
+  // Saved words are optional (older backups have none); invalid rows are dropped, never trusted.
+  const words=(Array.isArray(data.words)?data.words:[]).slice(0,MAX_WORDS).map(w=>normalizeWord(w)).filter(Boolean);
+  return {episodes,subscriptions,state,words};
 }
 export async function patchEpisode(id,patch){
   for(let attempt=0;attempt<3;attempt++){

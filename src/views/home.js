@@ -5,6 +5,13 @@ import {store, coverOf, showTitle, visible} from '../services/store.js';
 import {prefs, savePrefs} from '../services/prefs.js';
 import {player, media} from '../services/player.js';
 import {languageSelect} from './sheets.js';
+import {words} from '../services/words.js';
+import {dueWords} from '../vocabulary.js';
+
+function reviewNudge() {
+  const due = dueWords(words, Date.now(), Infinity).length;
+  return due ? html`<a class="callout link-card nudge" href="#/words">${icon('words')}<span><strong>${due} ${due === 1 ? 'word' : 'words'} to review</strong><small>A minute of practice keeps them.</small></span>${icon('right')}</a>` : '';
+}
 
 const languagePair = () => html`<div class="lang-pair hero-pair">
   <label class="lang">${icon('wave')}<span class="sr">Language you listen to</span>${languageSelect('home-source', prefs.source, true, 'Language you listen to')}</label>
@@ -57,6 +64,7 @@ function render() {
       <div class="head-tools">${languagePair()}<button type="button" class="icon-btn" data-act="import-audio" title="Add audio" aria-label="Add audio">${icon('upload')}</button></div>
     </header>
     ${last ? continueCard(last) : ''}
+    ${reviewNudge()}
     ${queue.length ? html`<section><div class="section-head"><h2>${icon('queue')}Up next</h2><a class="icon-link" href="#/library/queue" aria-label="Open queue">${icon('right')}</a></div>
       <div class="shelf">${queue.map(e => html`<button type="button" class="shelf-item" data-act="play" data-id="${e.id}" data-key="${e.id}">${cover(coverOf(e), showTitle(e) || e.title, 'lg')}<span class="tile-title">${e.title}</span><span class="tile-sub">${showTitle(e)}</span></button>`)}</div></section>` : ''}
     ${fresh.length ? html`<section><div class="section-head"><h2>${icon('inbox')}New</h2><a class="icon-link" href="#/library/new" aria-label="All new episodes">${icon('right')}</a></div><div class="list-eps">${fresh.map(e => episodeRow(e))}</div></section>` : ''}
