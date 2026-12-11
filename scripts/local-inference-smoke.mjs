@@ -1,4 +1,5 @@
-// Real on-device inference through the production UI: Whisper Tiny + OPUS en→fr, optionally after an offline reload.
+// Real on-device inference through the production UI: by default Whisper Tiny + OPUS en→fr (any registry model
+// via --models), optionally after an offline reload.
 // Usage: node scripts/local-inference-smoke.mjs <speech audio> [--offline] [--report report.json]
 //          [--language auto|xx] [--expect-language xx] [--expect-word word] [--target xx] [--models id,id]
 // --language auto exercises Whisper language identification ("Detect"); --expect-language checks the
@@ -30,10 +31,17 @@ try {
   await page.goto(base + '#/settings');
   await page.locator('.advanced > summary').click();
   await page.locator('.group > summary', {hasText: 'On-device models'}).click();
+  await page.locator('details.more-models > summary').click();
   for (const model of models) {
     await page.locator(`[data-act="model-download"][data-id="${model}"]`).click();
     await page.locator(`[data-act="model-verify"][data-id="${model}"]`).waitFor({timeout: 600000});
     console.log('DOWNLOADED AND VERIFIED', model);
+  }
+  // Use the downloaded models: each one is selected in its Model picker (translation otherwise picks by language pair).
+  for (const [kind, title] of [['asr', 'Speech recognition'], ['translation', 'Translation']]) {
+    await page.locator(`.group > summary:has(span:text-is("${title}"))`).click();
+    const picker = page.locator(`select[data-change="set-engine"][data-kind="${kind}"][data-key="model"]`);
+    for (const model of models) if (await picker.locator(`option[value="${model}"]`).count()) await picker.selectOption(model);
   }
   if (offline) {
     await page.locator('[data-change="set-offline-only"]').check({force: true});

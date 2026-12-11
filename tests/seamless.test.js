@@ -170,6 +170,15 @@ test('Puter (signed-in, no key) translates with chat and transcribes five-minute
   const {puterError} = await import('../src/puter-client.js');
   assert.equal(puterError({error: {code: 'insufficient_funds', message: 'secret detail'}}).code, 'PROVIDER_QUOTA_EXHAUSTED');
   assert.doesNotMatch(puterError({error: {message: 'secret detail'}}).message, /secret/);
+  // Sign-in rejects with plain objects ({error: 'code', msg}); each becomes a readable, typed error.
+  assert.match(puterError({error: 'popup_blocked', msg: 'x'}).message, /Allow pop-ups/);
+  assert.deepEqual([puterError({error: 'auth_window_closed'}).code, puterError({error: 'auth_window_closed'}).reason], ['PROVIDER_AUTH', 'auth_window_closed']);
+  assert.match(puterError({code: 'phone_verification_required', message: 'x'}).message, /verify a phone number/);
+  assert.equal(puterError('token expired').code, 'PROVIDER_AUTH');
+  assert.equal(puterError({error: {code: 'too_many_requests', message: 'rate'}}).code, 'PROVIDER_RATE_LIMITED');
+  assert.equal(puterError(undefined).code, 'PROVIDER_REQUEST_FAILED');
+  const typed = Object.assign(new Error('kept'), {code: 'PUTER_LOADING'});
+  assert.equal(puterError(typed), typed);
 });
 
 test('activity survives a reload as resumable history, without API keys and without restarting by itself', async () => {

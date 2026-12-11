@@ -18,21 +18,45 @@ test('provider catalog covers every existing adapter with dated official evidenc
   assert.equal(getProviderInfo('asr', 'not-real'), undefined);
 });
 
-test('local model list matches worker allowlist and records exact upstream licenses', async () => {
+test('local model list is the worker allow-list and records upstream licences honestly', async () => {
   const { localModels } = await import('../src/provider-info.js');
-  const { readFile } = await import('node:fs/promises');
-  const worker = await readFile(new URL('../src/inference-worker.js', import.meta.url), 'utf8');
-  assert.equal(localModels.length, 7);
-  assert.equal(new Set(localModels.map(m => m.id)).size, 7);
+  const { LOCAL_MODELS, OPUS_PAIRS, localModelFor, nllbCode, opusPrefix } = await import('../src/local-models.js');
+  const { executeInference } = await import('../src/inference-worker.js');
+  assert.equal(localModels.length, LOCAL_MODELS.length);
+  assert.equal(new Set(localModels.map(m => m.id)).size, localModels.length);
+  assert.equal(Object.keys(OPUS_PAIRS).length, 64);
   for (const m of localModels) {
-    assert.ok(worker.includes(m.id), m.id);
     assert.equal(m.downloadRequired, true);
     assert.equal(m.hosting, 'browser-offline');
-    assert.ok(m.sources.length && m.downloadSize && m.memory);
-    assert.ok(['MIT', 'Apache-2.0', 'CC-BY-4.0'].includes(m.upstreamLicense), m.id);
-    if (m.source) assert.ok(m.target && m.source !== m.target);
+    assert.ok(m.sources.length === 2 && m.downloadSize && m.memory && m.upstreamLicense);
+    if (m.source) assert.ok(m.target && m.source !== m.target && m.id === `Xenova/opus-mt-${m.source}-${m.target}`);
+    // Every listed model reaches the loader; nothing else does.
+    const seen = [];
+    await executeInference({task: 'prepare', kind: m.kind, model: m.id}, {pipelineFactory: async (task, id) => { seen.push(id); return {}; }, cohereFactory: async job => { seen.push(job.model); return {device: 'wasm'}; }});
+    assert.deepEqual(seen, [m.id]);
   }
+  await assert.rejects(executeInference({task: 'prepare', kind: 'asr', model: 'Xenova/whisper-large'}, {pipelineFactory: async () => ({})}), /Unsupported local model/);
   assert.equal(localModels.find(m => m.id === 'Xenova/opus-mt-en-de').upstreamLicense, 'CC-BY-4.0');
+  assert.equal(localModels.find(m => m.id === 'Xenova/nllb-200-distilled-600M').upstreamLicense, 'CC-BY-NC-4.0');
+  assert.match(localModels.find(m => m.id === 'Xenova/opus-mt-ja-en').upstreamLicense, /Not verified/);
+  assert.equal(localModelFor('ja', 'en-GB'), 'Xenova/opus-mt-ja-en');
+  assert.equal(localModelFor('pt-BR', 'ja'), 'Xenova/m2m100_418M');
+  assert.deepEqual([nllbCode('zh-TW'), nllbCode('zh-CN'), nllbCode('pt-BR'), nllbCode('xx')], ['zho_Hant', 'zho_Hans', 'por_Latn', undefined]);
+  assert.deepEqual([opusPrefix('Xenova/opus-mt-en-zh', 'zh-TW'), opusPrefix('Xenova/opus-mt-en-zh', 'zh'), opusPrefix('Xenova/opus-mt-en-ar', 'ar'), opusPrefix('Xenova/opus-mt-en-fr', 'fr'), opusPrefix('Xenova/opus-mt-zh-en', 'en')], ['>>cmn_Hant<< ', '>>cmn_Hans<< ', '>>ara<< ', '', '']);
+});
+
+test('worker picks weight formats per model and passes the right language arguments', async () => {
+  const { executeInference, gpuPlan } = await import('../src/inference-worker.js');
+  const { LOCAL_MODEL_BY_ID } = await import('../src/local-models.js');
+  const turbo = LOCAL_MODEL_BY_ID.get('onnx-community/whisper-large-v3-turbo').gpu;
+  assert.deepEqual((await gpuPlan({requestAdapter: async () => ({features: new Set(['shader-f16'])})}, turbo)).dtype, {encoder_model: 'fp16', decoder_model_merged: 'q4'});
+  assert.deepEqual((await gpuPlan({requestAdapter: async () => ({features: new Set()})}, turbo)).dtype, {encoder_model: 'q4', decoder_model_merged: 'q4'});
+  const calls = [], pipelineFactory = async (task, model) => async (text, options) => { calls.push([model, text, options.src_lang, options.tgt_lang]); return [{translation_text: 'ok'}]; };
+  await executeInference({task: 'translate', model: 'Xenova/nllb-200-distilled-600M', texts: ['Hello'], source: 'en', target: 'zh-TW'}, {pipelineFactory});
+  await executeInference({task: 'translate', model: 'Xenova/opus-mt-en-zh', texts: ['Hello'], source: 'en', target: 'zh-TW'}, {pipelineFactory});
+  await executeInference({task: 'translate', model: 'Xenova/m2m100_418M', texts: ['Hello'], source: 'en-US', target: 'pt-BR'}, {pipelineFactory});
+  assert.deepEqual(calls, [['Xenova/nllb-200-distilled-600M', 'Hello', 'eng_Latn', 'zho_Hant'], ['Xenova/opus-mt-en-zh', '>>cmn_Hant<< Hello', undefined, undefined], ['Xenova/m2m100_418M', 'Hello', 'en', 'pt']]);
+  await assert.rejects(executeInference({task: 'translate', model: 'Xenova/nllb-200-distilled-600M', texts: ['Hello'], source: 'en', target: 'sw'}, {pipelineFactory}), /NLLB-200 is not set up/);
 });
 
 test('free labels, diarization and unsupported extras cannot imply integration', async () => {

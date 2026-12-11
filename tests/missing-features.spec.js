@@ -30,7 +30,7 @@ test('a feed and recording that block browsers work after one tap on Use relay',
 
 test('Puter: pick it, sign in once at Start, and translation runs with no API key', async ({page}) => {
   await mockNetwork(page.context());
-  await page.route('https://js.puter.com/v2/', route => route.fulfill({headers: {'Content-Type': 'text/javascript', 'Access-Control-Allow-Origin': '*'}, body: `
+  await page.route('https://js.puter.com/v2/', route => route.fulfill({headers: {'Content-Type': 'text/javascript'}, body: `
     let signed = false; window.__puterChats = [];
     window.puter = {auth: {isSignedIn: () => signed, signIn: async () => { signed = true; return {}; }},
       ai: {chat: async (messages) => { window.__puterChats.push(messages); return {message: {content: JSON.stringify(JSON.parse(messages[1].content).map(t => '[puter] ' + t))}}; }}};`}));
@@ -48,6 +48,38 @@ test('Puter: pick it, sign in once at Start, and translation runs with no API ke
   expect(await page.evaluate(() => window.__puterChats.length)).toBe(1);
   await page.locator('#sheet [data-act="sheet-read"]').click();
   await expect(page.locator('#transcript .tr').first()).toContainText('[puter]');
+});
+
+test('Puter sign-in problems are explained and recoverable (blocked pop-up, script blocked, sign out)', async ({page}) => {
+  await mockNetwork(page.context());
+  let blockScript = true;
+  // Served like Puter's CDN: a plain script without CORS headers. Sign-in rejects with Puter's plain-object errors.
+  await page.route('https://js.puter.com/v2/', route => blockScript ? route.abort() : route.fulfill({headers: {'Content-Type': 'text/javascript'}, body: `
+    let signed = false, attempts = 0;
+    window.puter = {auth: {isSignedIn: () => signed, signOut: () => { signed = false; },
+      signIn: () => ++attempts === 1 ? Promise.reject({error: 'popup_blocked', msg: 'internal detail'}) : Promise.resolve(signed = true)}, ai: {chat: async () => ({})}};`}));
+  const errors = []; page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/podlingua/#/discover');
+  await page.fill('#discover-q', FEED); await page.keyboard.press('Enter');
+  await page.locator('.ep-main').first().click();
+  await page.locator('#sheet [data-act="process"][data-kind="asr"]').click();
+  await page.locator('#sheet').getByLabel('Translate into').selectOption('en');
+  await page.locator('[data-change="flow-engine"][data-kind="translation"][value="online"]').check({force: true});
+  await page.locator('[data-change="flow-provider"]').selectOption('puter');
+  const alert = page.locator('#sheet [role="alert"]');
+  await expect(alert).toContainText('Could not load Puter');
+  blockScript = false;
+  await page.locator('[data-act="puter-retry"]').click();
+  await page.locator('[data-act="puter-signin"]').click();
+  await expect(alert).toContainText('blocked Puter’s sign-in window');
+  await expect(page.locator('body')).not.toContainText('[object Object]');
+  await expect(page.locator('body')).not.toContainText('internal detail');
+  await page.locator('[data-act="puter-retry"]').click();
+  await page.locator('[data-act="puter-signin"]').click();
+  await expect(page.locator('#sheet')).toContainText('Signed in with Puter');
+  await page.locator('[data-act="puter-signout"]').click();
+  await expect(page.locator('[data-act="puter-signin"]')).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('work interrupted by a reload comes back as Resume and never resends finished batches', async ({page}) => {

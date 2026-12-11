@@ -517,6 +517,28 @@
     "optional": true
   },
   {
+    "name": "@types/dom-mediacapture-transform",
+    "version": "0.1.12",
+    "license": "MIT",
+    "dev": false,
+    "repository": {
+      "type": "git",
+      "url": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
+      "directory": "types/dom-mediacapture-transform"
+    }
+  },
+  {
+    "name": "@types/dom-webcodecs",
+    "version": "0.1.13",
+    "license": "MIT",
+    "dev": false,
+    "repository": {
+      "type": "git",
+      "url": "https://github.com/DefinitelyTyped/DefinitelyTyped.git",
+      "directory": "types/dom-webcodecs"
+    }
+  },
+  {
     "name": "@types/node",
     "version": "26.6.6",
     "license": "MIT",
@@ -803,6 +825,16 @@
     "repository": "sindresorhus/matcher"
   },
   {
+    "name": "mediabunny",
+    "version": "1.66.7",
+    "license": "MPL-2.0",
+    "dev": false,
+    "repository": {
+      "type": "git",
+      "url": "git+https://github.com/Vanilagy/mediabunny.git"
+    }
+  },
+  {
     "name": "morphdom",
     "version": "2.7.8",
     "license": "MIT",
@@ -1023,5 +1055,12 @@
       "url": "git+https://github.com/vitejs/vite.git",
       "directory": "packages/vite"
     }
+  },
+  {
+    "name": "earshot (vendored source)",
+    "version": "src/vendor/earshot",
+    "license": "Apache-2.0",
+    "dev": false,
+    "repository": "https://github.com/rjwittams/earshot"
   }
 ]

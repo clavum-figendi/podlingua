@@ -87,8 +87,13 @@ These adapters have request/response fixture tests, not real credentialed infere
 | `Xenova/opus-mt-fr-en` | French → English only; upstream card Apache-2.0.[37][41] |
 | `Xenova/opus-mt-en-de` | English → German only; upstream card **CC-BY-4.0**, not Apache-2.0.[38][42] |
 | `Xenova/opus-mt-de-en` | German → English only; upstream card Apache-2.0.[39][43] |
+| `onnx-community/whisper-small` | Multilingual ASR, more accurate than Base. OpenAI weights MIT.[31][44] |
+| `onnx-community/whisper-large-v3-turbo` | Multilingual ASR, best accuracy; 0.8–1.6 GB depending on device, WebGPU strongly recommended. OpenAI weights MIT.[31][45] |
+| `rjwittams/cohere-transcribe-2-nano-onnx-q4` | Cohere Transcribe 2 Nano, 14 languages (ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh), word timestamps, language detection. Apache-2.0. **Experimental**: Podlingua's runner is not yet verified against the real weights.[46][47] |
+| `Xenova/nllb-200-distilled-600M` | 200 languages; Podlingua maps its 40 interface languages to FLORES-200 codes. **CC-BY-NC-4.0: non-commercial use only**; never selected automatically.[48] |
+| `Xenova/opus-mt-<source>-<target>` (60 further directions) | Single-direction OPUS-MT conversions listed in `src/local-models.js`. `en-zh` and `en-ar` (Apache-2.0) get the required target-variety token.[49][50] Licences of the other directions were not individually verified: read the Helsinki-NLP card for the pair.[51] |
 
-These are conversion/upstream model cards, not hosted free-inference promises. Worker settings select WASM/q8. Exact artifact download sizes and peak working memory were not measured; do not turn rounded old model-size estimates into RAM guarantees. Preserve upstream attribution/licensing and consult exact conversion artifacts before redistribution.
+These are conversion/upstream model cards, not hosted free-inference promises. Whisper uses WebGPU weights where available and WASM/q8 otherwise; translation models run WASM/q8. Exact artifact download sizes and peak working memory were not measured; do not turn rounded old model-size estimates into RAM guarantees. Preserve upstream attribution/licensing and consult exact conversion artifacts before redistribution.
 
 ## Settings integration contract
 
@@ -150,3 +155,11 @@ Public documentation does not establish user-specific entitlement or billing saf
 [41] https://huggingface.co/Helsinki-NLP/opus-mt-fr-en
 [42] https://huggingface.co/Helsinki-NLP/opus-mt-en-de
 [43] https://huggingface.co/Helsinki-NLP/opus-mt-de-en
+[44] https://huggingface.co/onnx-community/whisper-small
+[45] https://huggingface.co/onnx-community/whisper-large-v3-turbo
+[46] https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4
+[47] https://github.com/rjwittams/earshot
+[48] https://huggingface.co/Xenova/nllb-200-distilled-600M
+[49] https://huggingface.co/Helsinki-NLP/opus-mt-en-zh
+[50] https://huggingface.co/Helsinki-NLP/opus-mt-en-ar
+[51] https://huggingface.co/Helsinki-NLP

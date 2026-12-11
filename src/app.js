@@ -47,7 +47,8 @@ setErrorHandler(async error => {
   console.error(error);
   // A chunk of the previous deployment that no longer exists: offer the new version instead of the raw error.
   if (looksLikeStaleAsset(error) && await checkForUpdate()) return;
-  toast(error?.message || String(error), {error: true});
+  // Third-party SDKs reject with plain objects; never show “[object Object]”.
+  toast(error?.message || error?.msg || (typeof error === 'string' ? error : 'Something went wrong. Please try again.'), {error: true});
 });
 
 let route = {name: 'home', args: []};

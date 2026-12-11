@@ -4,12 +4,14 @@ import {translationScheduler, asrScheduler} from './provider-scheduler.js';
 import {unknownLanguage, builtinTranslatorUsable, createBuiltinTranslator, detectTextLanguage} from './browser-ai.js';
 import {loadPuter, puterError} from './puter-client.js';
 import {wordsToSegments} from './core.js';
+import {decodeStream, streamingDecodeSupported} from './media-decode.js';
+import {LOCAL_MODEL_BY_ID, localModelFor} from './local-models.js';
 export {wordsToSegments};
 import {additionalTranslationProviders, providerSetupIssue, isRivaTranslation, rivaMessages} from './additional-providers.js';
 // Provider adapters are independent implementations of the documented public APIs.
 const catalog = rows => rows.map(([id,name,model,endpoint,description]) => ({id,name,model,endpoint,description:description || 'User account/key required. Browser CORS support depends on the service; charges and quotas may apply.'}));
 export const asrProviders = catalog([
-  ['local','Local Whisper (Tiny / Base)','Xenova/whisper-tiny','','Browser-only multilingual ASR. OpenAI MIT weights; Xenova conversion card Apache-2.0. Downloads models, never uploads audio. No speaker diarization.'],
+  ['local','On-device speech models','Xenova/whisper-tiny','','Runs in this browser: Whisper Tiny to Large v3 Turbo (MIT weights) or Cohere Transcribe 2 Nano (Apache-2.0, experimental). Downloads the model once, never uploads audio. No speaker diarization.'],
   ['openai','OpenAI','whisper-1','https://api.openai.com/v1'],
   ['groq','Groq','whisper-large-v3-turbo','https://api.groq.com/openai/v1'],
   ['together','Together AI','openai/whisper-large-v3','https://api.together.xyz/v1'],
@@ -21,7 +23,7 @@ export const asrProviders = catalog([
   ['puter','Puter (sign in, no key)','gemini','https://api.puter.com','Sign in with a Puter account: its free allowance, then your own Puter credits. Audio goes to Puter and its AI provider (Gemini by default) in five-minute pieces with word timings.'],
 ]);
 export const translationProviders = catalog([
-  ['local','Local translation (M2M100 / OPUS)','Xenova/m2m100_418M','','M2M100 (MIT): 100 languages, ~630 MB download. Smaller OPUS: set model to Xenova/opus-mt-en-fr, fr-en, en-de or de-en (~110 MB/pair). en-de: CC-BY-4.0; other listed pairs: Apache-2.0. Requires matching explicit source/target. Browser inference, no text uploaded.'],
+  ['local','On-device translation','Xenova/m2m100_418M','','Runs in this browser, no text uploaded. Small single-direction OPUS-MT models (~110 MB each), M2M100 (MIT, 100 languages, ~630 MB) or NLLB-200 (CC-BY-NC-4.0, non-commercial use only). Needs an explicit source and target language.'],
   ['deepl','DeepL','','https://api-free.deepl.com/v2/translate'],
   ['google','Google Cloud Translation','','https://translation.googleapis.com/language/translate/v2'],
   ['microsoft','Microsoft Translator','','https://api.cognitive.microsofttranslator.com/translate'],
@@ -57,7 +59,12 @@ function timed(start,end,text,offset=0) {
   if(typeof start!=='number'||typeof end!=='number'||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start||typeof text!=='string') throw new Error('Provider returned invalid or missing timed boundaries.');
   return {start:start+offset,end:end+offset,text:text.trim()};
 }
-export function parseLocalChunks(result,offset=0) {
+export function parseLocalChunks(result,offset=0,seconds=0) {
+  if(Array.isArray(result.words)) {
+    const segments=wordsToSegments(result.words,offset);
+    // Word alignment can fail on unusual text: keep the words on one line spanning the chunk.
+    return segments.length || !result.text?.trim() ? segments : [timed(0,seconds,result.text,offset)];
+  }
   if(!Array.isArray(result.chunks)) throw new Error('No timed transcript returned.');
   return result.chunks.filter(c=>c.text?.trim()).map(c=>timed(c.timestamp?.[0],c.timestamp?.[1],c.text,offset));
 }
@@ -153,7 +160,8 @@ export async function transcribe(file,config,opts={}) {
     const stream=pcmChunks(file,chunkSeconds,operation.signal,maxUpload*1024*1024,{uploadBudget:c.provider==='local'?Infinity:maxUpload*1024*1024});
     // Look ahead over the first decoded piece so language identification can use its loudest excerpts.
     const ahead=[];
-    for await(const chunk of stream){ahead.push(chunk);if(chunk.pieceEnd||ahead.length>=24)break;}
+    // Read by hand: leaving a for-await early would close the stream and drop the rest of the episode.
+    for(let next;ahead.length<24&&!(next=await stream.next()).done;){ahead.push(next.value);if(next.value.pieceEnd)break;}
     if(c.provider==='local')local=localRunner(operation.signal,onProgress);
     let language=requested || resume?.language || undefined;
     if(!language && c.provider==='local')language=await detectSpokenLanguage(local,ahead,c,operation.signal,onProgress);
@@ -166,7 +174,7 @@ export async function transcribe(file,config,opts={}) {
       const data=c.provider==='local'
         ? await local.run({task:'asr',model:c.model,pcm:chunk.pcm,source:language,offlineOnly:c.offlineOnly===true})
         : await waitOutRateLimits(()=>(opts.scheduler || asrScheduler).run(apiURL(c,'audio/transcriptions'),()=>requestASR(c,chunk.pcm,language,operation.signal),{signal:operation.signal,intervalMs:c.provider==='groq'?3000:1000,onWait:onProgress}),c.name,operation.signal,onProgress,waitOptions(opts));
-      const parsed=c.provider==='local'?parseLocalChunks(data,chunk.offset):parseASR(c.provider,data,chunk.offset);
+      const parsed=c.provider==='local'?parseLocalChunks(data,chunk.offset,chunk.pcm.length/16000):parseASR(c.provider,data,chunk.offset);
       if(!language && data.language)language=normalizeLanguage(data.language);
       segments.push(...parsed);
       opts.onCheckpoint?.({identity,next:index,segments:[...segments],language});
@@ -252,9 +260,6 @@ export const BUILTIN_MODEL='browser';
 // Spacing that stays under common free-tier request-per-minute limits (Gemini 5, OpenRouter :free 20, Groq 30, Mistral ~1/s).
 const REQUEST_INTERVALS={gemini:12500,openrouter:3200,groq:2100,mistral:2500};
 export const defaultRequestInterval=provider=>REQUEST_INTERVALS[provider] ?? 1500;
-export const OPUS_PAIRS={'en-fr':'Xenova/opus-mt-en-fr','fr-en':'Xenova/opus-mt-fr-en','en-de':'Xenova/opus-mt-en-de','de-en':'Xenova/opus-mt-de-en'};
-/** Smallest app-downloaded model for a pair: a matching OPUS pair, otherwise multilingual M2M100. */
-export const localModelFor=(source,target)=>OPUS_PAIRS[`${String(source).toLowerCase().split('-')[0]}-${String(target).toLowerCase().split('-')[0]}`] || 'Xenova/m2m100_418M';
 /** Most segments one request may carry; character and byte budgets shrink it further. */
 export function maxBatchSegments(c) {
   if(c.provider==='mymemory'||isRivaTranslation(c))return 1;
@@ -471,7 +476,7 @@ async function decodeBuffer(bytes,signal) {
   const context=new Context({sampleRate:16000});
   try {
     const decoded=await context.decodeAudioData(bytes);signal.throwIfAborted();
-    if(decoded.length*decoded.numberOfChannels>64*1024*1024 || decoded.length/decoded.sampleRate>3600)throw new Error('Audio is too large for browser decoding (one hour / 256 MB decoded limit). MP3 episodes are decoded in parts without this limit; for other formats shorten the file or use a hosted service that accepts the original.');
+    if(decoded.length*decoded.numberOfChannels>64*1024*1024 || decoded.length/decoded.sampleRate>3600)throw new Error('Audio is too large for browser decoding (one hour / 256 MB decoded limit). This browser lacks the streaming decoder (WebCodecs) that lifts this limit for M4A, Ogg, FLAC and video files; MP3 is unaffected. Use a current Chrome, Edge, Firefox or Safari, or shorten the file.');
     const sampleRate=decoded.sampleRate,channels=decoded.numberOfChannels;
     if(sampleRate===16000){
       if(channels===1)return decoded.getChannelData(0);
@@ -519,13 +524,28 @@ export async function mp3Slices(file,targetBytes,signal){
  */
 export async function* decodePieces(file,signal,maxBytes){
   signal.throwIfAborted();
-  const duration=typeof Audio!=='undefined'?await audioDuration(file,signal):NaN;
+  let duration=NaN;
+  // Some containers play fine but report no duration to the media element; they are streamed below.
+  if(typeof Audio!=='undefined'){try{duration=await audioDuration(file,signal);}catch(error){if(signal.aborted)throw error;}}
   const head=new Uint8Array(await file.slice(0,65536).arrayBuffer());
-  if(!(duration>SLICE_SECONDS*1.2)||!isMP3(head,file.type)){yield {pcm:await decodeTo16kPCM(file,signal,maxBytes),last:true,duration};return;}
-  if(file.size>Math.min(maxBytes,512*1024*1024))throw new Error('Audio file exceeds your upload/input budget.');
-  if(duration>MAX_SLICED_SECONDS)throw new Error('Episodes longer than four hours are not supported for browser transcription.');
-  const bounds=await mp3Slices(file,Math.ceil(file.size*SLICE_SECONDS/duration),signal);
-  for(let i=0;i<bounds.length-1;i++)yield {pcm:await decodeBuffer(await file.slice(bounds[i],bounds[i+1]).arrayBuffer(),signal),last:i===bounds.length-2,duration};
+  const long=!(duration<=SLICE_SECONDS*1.2);
+  if(long&&Number.isFinite(duration)&&isMP3(head,file.type)){
+    if(file.size>Math.min(maxBytes,512*1024*1024))throw new Error('Audio file exceeds your upload/input budget.');
+    if(duration>MAX_SLICED_SECONDS)throw new Error('Episodes longer than four hours are not supported for browser transcription.');
+    const bounds=await mp3Slices(file,Math.ceil(file.size*SLICE_SECONDS/duration),signal);
+    for(let i=0;i<bounds.length-1;i++)yield {pcm:await decodeBuffer(await file.slice(bounds[i],bounds[i+1]).arrayBuffer(),signal),last:i===bounds.length-2,duration};
+    return;
+  }
+  const streaming=streamingDecodeSupported();
+  if(!long&&file.size<=Math.min(maxBytes,DECODE_CAP)){
+    let pcm;
+    // Short files decode in one go; if the audio stack refuses the codec or container, the streaming decoder gets a try.
+    try{pcm=await decodeBuffer(await file.arrayBuffer(),signal);}catch(error){if(signal.aborted||!streaming)throw error;}
+    if(pcm){yield {pcm,last:true,duration};return;}
+  }
+  // Long episodes, videos and other containers (M4A/MP4, Ogg, WebM, FLAC, WAV, AAC): demuxed and decoded piece by piece.
+  if(streaming){yield* decodeStream(file,signal);return;}
+  yield {pcm:await decodeTo16kPCM(file,signal,maxBytes),last:true,duration};
 }
 /**
  * Streams transcription chunks over decoded pieces. The tail of each piece is carried into the next,
@@ -548,7 +568,7 @@ export async function* pcmChunks(file,seconds,signal,maxBytes,{uploadBudget=Infi
     else start+=pcm.length/16000;
   }
 }
-async function* joinChunks(first,rest){yield* first;yield* rest;}
+async function* joinChunks(first,rest){try{yield* first;yield* rest;}finally{await rest.return?.();}}
 function audioDuration(file,signal){
   return new Promise((resolve,reject)=>{
     const audio=new Audio(),url=URL.createObjectURL(file);

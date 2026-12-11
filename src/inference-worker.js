@@ -1,26 +1,51 @@
 // A dedicated worker keeps inference off the UI thread; terminate it to cancel.
+import {LOCAL_MODEL_BY_ID, nllbCode, opusPrefix} from './local-models.js';
 let cached;
 const nativeFetch=globalThis.fetch?.bind(globalThis);
 const WASM={device:'wasm',dtype:'q8'};
 /**
  * Whisper on the GPU where the browser offers WebGPU (several times faster than single-threaded
- * WebAssembly): half precision when the adapter supports shader-f16, otherwise fp32 encoder + q4 decoder.
+ * WebAssembly). `formats` gives the weight precision with and without shader-f16 support.
  */
-export async function gpuPlan(gpu=globalThis.navigator?.gpu){
-  try{const adapter=await gpu?.requestAdapter?.();if(!adapter)return null;return {device:'webgpu',dtype:adapter.features?.has?.('shader-f16')?{encoder_model:'fp16',decoder_model_merged:'fp16'}:{encoder_model:'fp32',decoder_model_merged:'q4'}};}
+export async function gpuPlan(gpu=globalThis.navigator?.gpu,formats=LOCAL_MODEL_BY_ID.get('Xenova/whisper-tiny').gpu){
+  try{const adapter=await gpu?.requestAdapter?.();if(!adapter)return null;return {device:'webgpu',dtype:adapter.features?.has?.('shader-f16')?formats.f16:formats.plain};}
   catch{return null;}
 }
-const opusPairs={'Xenova/opus-mt-en-fr':['en','fr'],'Xenova/opus-mt-fr-en':['fr','en'],'Xenova/opus-mt-en-de':['en','de'],'Xenova/opus-mt-de-en':['de','en']};
+/** Loads Cohere Transcribe with the real runtime, bundled assets and the shared model cache. */
+async function cohereRuntime(job,onProgress){
+  const [ort,{loadCohere,MODEL_CACHE},mel,tokenizer,ctcTokenizer]=await Promise.all([
+    import('onnxruntime-web/webgpu'),import('./cohere-asr.js'),
+    nativeFetch(new URL('./vendor/earshot/assets/mel_filters.bin',import.meta.url)).then(r=>r.arrayBuffer()),
+    nativeFetch(new URL('./vendor/earshot/assets/tokenizer.json',import.meta.url)).then(r=>r.json()),
+    nativeFetch(new URL('./vendor/earshot/assets/ctc_tokenizer.json',import.meta.url)).then(r=>r.json()),
+  ]);
+  ort.env.wasm.numThreads=wasmThreads();
+  ort.env.wasm.proxy=false;
+  const adapter=await globalThis.navigator?.gpu?.requestAdapter?.().catch(()=>null) ?? null;
+  return loadCohere({model:job.model,ort,assets:{mel:new Float32Array(mel),tokenizer,ctcTokenizer},cache:await caches.open(MODEL_CACHE),fetcher:nativeFetch,adapter,offlineOnly:job.offlineOnly===true,onProgress});
+}
+// Threads need cross-origin isolation (SharedArrayBuffer), which GitHub Pages cannot enable; use them where available.
+const wasmThreads=()=>globalThis.crossOriginIsolated?Math.max(1,Math.min(4,(globalThis.navigator?.hardwareConcurrency||2)-1)):1;
 export async function executeInference(job, options = {}) {
   const {pipelineFactory, onProgress = () => {}, gpu} = options;
   const preparing=job.task==='prepare',detect=job.task==='detect',asr=job.task==='asr'||detect||(preparing&&job.kind==='asr');
   if (!asr && job.task !== 'translate' && !(preparing&&job.kind==='translation')) throw new Error('Unknown local task');
-  if (!(asr ? ['Xenova/whisper-tiny','Xenova/whisper-base'] : ['Xenova/m2m100_418M',...Object.keys(opusPairs)]).includes(job.model)) throw new Error('Unsupported local model');
+  const spec=LOCAL_MODEL_BY_ID.get(job.model);
+  if (spec?.kind !== (asr ? 'asr' : 'translation')) throw new Error('Unsupported local model');
   if (!preparing && !asr && (!job.source || job.source === 'auto')) throw new Error('Local translation requires an explicit source language.');
   const source=job.source?.toLowerCase().split('-')[0],target=job.target?.toLowerCase().split('-')[0];
-  if(!preparing && opusPairs[job.model] && (source!==opusPairs[job.model][0]||target!==opusPairs[job.model][1]))throw new Error('Selected OPUS model does not support this language pair. Choose its matching direction or M2M100.');
+  if(!preparing && spec.pair && (source!==spec.pair[0]||target!==spec.pair[1]))throw new Error('Selected OPUS model does not support this language pair. Choose its matching direction or M2M100.');
+  if(!preparing && spec.runner==='nllb' && !(nllbCode(job.source)&&nllbCode(job.target)))throw new Error('NLLB-200 is not set up for this language pair in Podlingua. Choose M2M100.');
+  if(!preparing && asr && spec.languages && source && source!=='auto' && !spec.languages.includes(source))throw new Error(`${spec.name} does not support this spoken language (it covers ${spec.languages.join(', ')}). Choose a Whisper model.`);
   if (!preparing && asr && (!(job.pcm instanceof Float32Array) || !job.pcm.length || job.pcm.length > 30*16000)) throw new Error('Invalid local audio chunk');
   if (!preparing && !asr && (!Array.isArray(job.texts) || job.texts.length > 8 || job.texts.some(t=>typeof t !== 'string' || t.length > 4000))) throw new Error('Invalid translation batch');
+  if(spec.runner==='cohere'){
+    const factory=options.cohereFactory ?? cohereRuntime;
+    if(!cached || cached.model!==job.model || cached.factory!==factory){await cached?.pipe?.dispose?.();cached=undefined;const pipe=await factory(job,onProgress);cached={model:job.model,factory,device:pipe.device,pipe};}
+    if(preparing)return {ready:true,model:job.model,device:cached.device};
+    if(detect){const language=await cached.pipe.detect(job.pcm);return {scores:language?{[language]:1}:{}};}
+    return cached.pipe.transcribe(job.pcm,source && source!=='auto'?source:undefined);
+  }
   let factory=pipelineFactory,logitsTools=options.logitsTools;
   if(!factory){
     const transformers=await import('@huggingface/transformers');
@@ -29,8 +54,7 @@ export async function executeInference(job, options = {}) {
     transformers.env.allowRemoteModels=job.offlineOnly!==true;
     globalThis.fetch=job.offlineOnly===true?(input,options)=>{const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,globalThis.location.href);if(url.origin!==globalThis.location.origin||url.pathname.startsWith('/models/'))return Promise.resolve(new Response(null,{status:404}));return nativeFetch(input,options);}:nativeFetch;
     transformers.env.cacheKey='podlingua-models-v1';
-    // Threads need cross-origin isolation (SharedArrayBuffer), which GitHub Pages cannot enable; use them where available.
-    transformers.env.backends.onnx.wasm.numThreads=globalThis.crossOriginIsolated?Math.max(1,Math.min(4,(globalThis.navigator?.hardwareConcurrency||2)-1)):1;
+    transformers.env.backends.onnx.wasm.numThreads=wasmThreads();
     transformers.env.backends.onnx.wasm.proxy=false;
     factory=transformers.pipeline;
   }
@@ -44,16 +68,18 @@ export async function executeInference(job, options = {}) {
   };
   if (!cached || cached.model !== job.model || cached.factory !== factory) {
     // GPU weights may be missing offline (the library verified the WebAssembly ones) or the GPU may refuse: fall back.
-    const gpuFirst = asr ? (gpu !== undefined ? gpu : pipelineFactory ? null : await gpuPlan()) : null;
+    const gpuFirst = asr ? (gpu !== undefined ? gpu : pipelineFactory ? null : await gpuPlan(undefined,spec.gpu)) : null;
     await load(gpuFirst ? [gpuFirst, WASM] : [WASM]);
   }
   if(preparing)return {ready:true,model:job.model,device:cached.device};
   const run = async fn => { try { return await fn(cached.pipe); } catch (error) { if (cached.device !== 'webgpu') throw error; await load([WASM]); return fn(cached.pipe); } };
   if (detect) return run(pipe => detectLanguage(pipe, job.pcm, logitsTools));
   if (asr) return run(pipe => pipe(job.pcm, {return_timestamps:true,task:'transcribe',...(job.source && job.source !== 'auto' ? {language:job.source} : {})}));
+  const languages=spec.runner==='opus'?{}:spec.runner==='nllb'?{src_lang:nllbCode(job.source),tgt_lang:nllbCode(job.target)}:{src_lang:source,tgt_lang:target};
+  const prefix=spec.runner==='opus'?opusPrefix(job.model,job.target):'';
   const result = [];
   for(const text of job.texts){
-    const item=await cached.pipe(text, {...(opusPairs[job.model]?{}:{src_lang:source,tgt_lang:target}),max_new_tokens:512});
+    const item=await cached.pipe(prefix+text, {...languages,max_new_tokens:512});
     result.push(item[0]);
   }
   const texts = result.map(r=>r.translation_text);

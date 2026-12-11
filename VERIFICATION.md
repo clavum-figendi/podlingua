@@ -1,5 +1,12 @@
 # Verification record
 
+## More audio formats, more on-device models, Puter sign-in (2026-12-11)
+
+- **Formats.** Playwright decodes five ffmpeg-generated 21.5-minute files (M4A/AAC stereo, Ogg/Opus, FLAC 22 kHz, WebM/Vorbis, MP4 video with AAC) in Chrome through Mediabunny + WebCodecs and checks the mocked Whisper endpoint received three continuous 16 kHz mono chunks (595 s + 595 s + 100 s, cuts in silence). Unit tests cover the streaming resampler, stereo downmix, encoder-priming trim, late-start padding and error reporting. Not exercised: Safari and Firefox decoders, ALAC, real video podcasts, files over one hour.
+- **Bug found on the way.** Transcription stopped after the language look-ahead (first decoded piece, or 24 chunks ≈ 12 minutes on-device) because leaving a `for await` early closed the chunk stream. Fixed; the format tests fail without the fix.
+- **Models.** Registry-driven allow-list tests load every listed model id through the worker with a stub loader, and check weight formats, NLLB FLORES codes and OPUS target tokens. Cohere Transcribe 2 Nano: the vendored earshot feature extractor and word aligner match the reference Python outputs (log-mel max error ≤ 1e-3; word times within 11 ms on English, Japanese, Korean, Arabic and Vietnamese fixtures), and the runner (download, SHA-256 check, cache, device fallback, greedy decode, language detection) is tested against a scripted ONNX runtime. **Not run against real weights here** for any new model (Whisper Small, Large v3 Turbo, Cohere Nano, NLLB-200, the new OPUS directions): this environment cannot reach Hugging Face. The `real-models` CI job now does that for Whisper Small, Cohere Nano and NLLB-200; run it before relying on them.
+- **Puter.** Regression test serves the SDK without CORS headers (as Puter's CDN does), blocks the script, rejects sign-in with Puter's plain-object `popup_blocked` error and checks each state shows a readable message with a working retry, plus sign-out. Not tested with a real Puter account.
+
 ## Study tools, saved words and review (2026-12-11)
 
 - New, covered by unit and Chromium UI tests: saved words (validation, six-step spaced repetition, Anki/CSV export with formula neutralisation, backup round trip), flashcard review, line-by-line playback, hidden translations, phrase search across transcripts, charts from the listening language's storefront, listening streak.

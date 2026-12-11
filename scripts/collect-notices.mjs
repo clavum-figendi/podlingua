@@ -21,6 +21,9 @@ for (const [path, entry] of Object.entries(lock.packages).sort(([a], [b]) => a.l
     try { output += `\n--- ${filename} ---\n${await readFile(join(path,filename),'utf8')}\n`; } catch { }
   }
 }
+// earshot's feature extraction, tokenizers and aligner are vendored as source (not installed from npm).
+rows.push({name:'earshot (vendored source)',version:'src/vendor/earshot',license:'Apache-2.0',dev:false,repository:'https://github.com/rjwittams/earshot'});
+output += `\n${'='.repeat(72)}\nearshot (vendored source in src/vendor/earshot, modified: see file headers)\nLicense: "Apache-2.0"\nUsage: runtime\n\n--- LICENSE ---\n${await readFile('src/vendor/earshot/LICENSE','utf8')}\n`;
 await writeFile('public/THIRD_PARTY_NOTICES.txt',output);
 await writeFile('public/dependency-inventory.json',JSON.stringify(rows,null,2)+'\n');
 console.log(`Collected ${rows.length} dependency records and ${output.length} notice characters.`);

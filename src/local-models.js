@@ -1,0 +1,53 @@
+// The on-device models Podlingua can download and run, in one place: the worker's allow-list,
+// the settings library and the model pickers are all derived from this registry.
+const base = code => String(code ?? '').toLowerCase().split('-')[0];
+
+/** Weight formats per device for Whisper checkpoints (encoder precision matters most for accuracy; the decoder tolerates 4-bit). */
+const WHISPER_SMALL_GPU = {f16: {encoder_model: 'fp16', decoder_model_merged: 'fp16'}, plain: {encoder_model: 'fp32', decoder_model_merged: 'q4'}};
+const WHISPER_LARGE_GPU = {f16: {encoder_model: 'fp16', decoder_model_merged: 'q4'}, plain: {encoder_model: 'q4', decoder_model_merged: 'q4'}};
+const whisper = (id, name, note, gpu = WHISPER_SMALL_GPU) => ({kind: 'asr', runner: 'whisper', id, name, note, gpu, license: 'MIT'});
+
+export const COHERE_NANO = 'rjwittams/cohere-transcribe-2-nano-onnx-q4';
+export const M2M100 = 'Xenova/m2m100_418M';
+export const NLLB = 'Xenova/nllb-200-distilled-600M';
+
+// Single-direction OPUS-MT conversions published as Xenova/opus-mt-<source>-<target>.
+const OPUS_TARGETS = {
+  en: 'fr de es it nl ru uk zh ar hi vi id sv da fi cs ro hu af',
+  fr: 'en de es ru ro', de: 'en fr es', es: 'en fr de it ru', it: 'en fr es', ru: 'en fr es uk', uk: 'en ru',
+  nl: 'en fr', da: 'en de', fi: 'en de', no: 'de', ro: 'fr',
+  zh: 'en', ja: 'en', ko: 'en', ar: 'en', hi: 'en', vi: 'en', th: 'en', id: 'en', tr: 'en', pl: 'en', cs: 'en', sv: 'en', hu: 'en', et: 'en', af: 'en',
+};
+/** 'en-fr' → model id, for every supported direction. */
+export const OPUS_PAIRS = Object.fromEntries(Object.entries(OPUS_TARGETS).flatMap(([source, targets]) => targets.split(' ').map(target => [`${source}-${target}`, `Xenova/opus-mt-${source}-${target}`])));
+// Licences read from the upstream Helsinki-NLP model cards; other directions are not individually verified.
+const OPUS_LICENSES = {'en-fr': 'Apache-2.0', 'fr-en': 'Apache-2.0', 'de-en': 'Apache-2.0', 'en-zh': 'Apache-2.0', 'en-ar': 'Apache-2.0', 'en-de': 'CC-BY-4.0'};
+// Multi-variant targets need a sentence-initial token naming the variety.
+const OPUS_VARIANT = {zh: target => /-(tw|hk|mo)$|hant/i.test(target) ? '>>cmn_Hant<< ' : '>>cmn_Hans<< ', ar: () => '>>ara<< '};
+/** Text prefix an OPUS model needs for this target ('' for single-variety targets). */
+export const opusPrefix = (model, target) => model.startsWith('Xenova/opus-mt-en-') ? OPUS_VARIANT[base(target)]?.(String(target)) ?? '' : '';
+
+const FLORES = {
+  en: 'eng_Latn', fr: 'fra_Latn', de: 'deu_Latn', es: 'spa_Latn', it: 'ita_Latn', pt: 'por_Latn', nl: 'nld_Latn', sv: 'swe_Latn', da: 'dan_Latn', no: 'nob_Latn',
+  fi: 'fin_Latn', pl: 'pol_Latn', cs: 'ces_Latn', ro: 'ron_Latn', hu: 'hun_Latn', el: 'ell_Grek', tr: 'tur_Latn', ru: 'rus_Cyrl', uk: 'ukr_Cyrl', ar: 'arb_Arab',
+  he: 'heb_Hebr', fa: 'pes_Arab', hi: 'hin_Deva', bn: 'ben_Beng', zh: 'zho_Hans', ja: 'jpn_Jpan', ko: 'kor_Hang', vi: 'vie_Latn', th: 'tha_Thai', id: 'ind_Latn',
+  ms: 'zsm_Latn', ca: 'cat_Latn', lt: 'lit_Latn', lv: 'lvs_Latn', et: 'est_Latn', sl: 'slv_Latn', bg: 'bul_Cyrl', hr: 'hrv_Latn', sk: 'slk_Latn', af: 'afr_Latn',
+};
+/** FLORES-200 code NLLB expects for an app language code; undefined when the language is not mapped. */
+export const nllbCode = code => /^zh-(tw|hk|mo)$|hant/i.test(String(code)) ? 'zho_Hant' : FLORES[base(code)];
+
+export const LOCAL_MODELS = [
+  whisper('Xenova/whisper-tiny', 'Whisper Tiny', 'Fastest'),
+  whisper('Xenova/whisper-base', 'Whisper Base', 'More accurate · more memory'),
+  whisper('onnx-community/whisper-small', 'Whisper Small', 'Clearly better on accents and noise · ~250–490 MB'),
+  whisper('onnx-community/whisper-large-v3-turbo', 'Whisper Large v3 Turbo', 'Best accuracy · 0.8–1.6 GB · needs a GPU to be usable', WHISPER_LARGE_GPU),
+  {kind: 'asr', runner: 'cohere', id: COHERE_NANO, name: 'Cohere Transcribe 2 Nano', note: 'Experimental · word-level timing · 14 languages · ~300 MB', license: 'Apache-2.0',
+    languages: ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh']},
+  ...Object.entries(OPUS_PAIRS).map(([pair, id]) => ({kind: 'translation', runner: 'opus', id, pair: pair.split('-'), name: `OPUS ${pair.replace('-', ' → ')}`, note: '~110 MB', license: OPUS_LICENSES[pair] ?? 'Not verified by Podlingua: see the Helsinki-NLP model card'})),
+  {kind: 'translation', runner: 'm2m', id: M2M100, name: 'M2M100', note: '100 languages · ~630 MB', license: 'MIT'},
+  {kind: 'translation', runner: 'nllb', id: NLLB, name: 'NLLB-200', note: '200 languages · ~900 MB · non-commercial licence', license: 'CC-BY-NC-4.0'},
+];
+export const LOCAL_MODEL_BY_ID = new Map(LOCAL_MODELS.map(model => [model.id, model]));
+
+/** Smallest app-downloaded model for a pair: a matching OPUS direction, otherwise multilingual M2M100. */
+export const localModelFor = (source, target) => OPUS_PAIRS[`${base(source)}-${base(target)}`] || M2M100;

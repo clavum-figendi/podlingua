@@ -50,7 +50,7 @@ jobs:
   real-models:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.real_models)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       SAMPLES: https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main
     steps:
@@ -76,6 +76,18 @@ jobs:
         run: node scripts/local-inference-smoke.mjs /tmp/jfk.wav --language auto --expect-language en --report smoke-detect-en.json
       - name: French, Detect (must not be forced to English)
         run: node scripts/local-inference-smoke.mjs /tmp/french.mp3 --language auto --expect-language fr --target en --models Xenova/whisper-tiny,Xenova/opus-mt-fr-en --report smoke-detect-fr.json
+      - name: Whisper Small
+        if: always()
+        run: node scripts/local-inference-smoke.mjs /tmp/jfk.wav --models onnx-community/whisper-small,Xenova/opus-mt-en-fr --report smoke-whisper-small.json
+      - name: Cohere Transcribe 2 Nano (experimental runner), known language
+        if: always()
+        run: node scripts/local-inference-smoke.mjs /tmp/jfk.wav --models rjwittams/cohere-transcribe-2-nano-onnx-q4,Xenova/opus-mt-en-fr --report smoke-cohere-en.json
+      - name: Cohere Transcribe 2 Nano, Detect on French speech
+        if: always()
+        run: node scripts/local-inference-smoke.mjs /tmp/french.mp3 --language auto --expect-language fr --target en --models rjwittams/cohere-transcribe-2-nano-onnx-q4,Xenova/opus-mt-fr-en --report smoke-cohere-fr.json
+      - name: NLLB-200 translation
+        if: always()
+        run: node scripts/local-inference-smoke.mjs /tmp/jfk.wav --models Xenova/whisper-tiny,Xenova/nllb-200-distilled-600M --report smoke-nllb.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

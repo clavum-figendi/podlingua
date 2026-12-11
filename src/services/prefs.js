@@ -1,4 +1,5 @@
-import {asrProviders, translationProviders, OPUS_PAIRS, localModelFor, defaultRequestInterval} from '../engines.js';
+import {asrProviders, translationProviders, defaultRequestInterval} from '../engines.js';
+import {LOCAL_MODELS, localModelFor} from '../local-models.js';
 import {getProviderInfo} from '../provider-info.js';
 
 // Non-secret preferences persist in localStorage. Cloud-transfer consent never leaves memory; API keys
@@ -7,13 +8,7 @@ const KEY = 'podlingua-prefs-v2';
 const primary = tag => String(tag || '').toLowerCase().split('-')[0];
 const browserLanguage = primary(globalThis.navigator?.language) || 'en';
 export const LANGUAGES = ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'no', 'fi', 'pl', 'cs', 'ro', 'hu', 'el', 'tr', 'ru', 'uk', 'ar', 'he', 'fa', 'hi', 'bn', 'zh', 'ja', 'ko', 'vi', 'th', 'id', 'ms', 'ca', 'es-ES', 'es-US', 'pt-PT', 'pt-BR', 'zh-CN', 'zh-TW', 'lt', 'lv', 'et', 'sl', 'bg', 'hr', 'sk'];
-export {OPUS_PAIRS};
-export const LOCAL_MODELS = [
-  {kind: 'asr', id: 'Xenova/whisper-tiny', name: 'Whisper Tiny', note: 'Fastest'},
-  {kind: 'asr', id: 'Xenova/whisper-base', name: 'Whisper Base', note: 'More accurate · more memory'},
-  ...Object.entries(OPUS_PAIRS).map(([pair, id]) => ({kind: 'translation', id, name: `OPUS ${pair.replace('-', ' → ')}`, note: '~110 MB'})),
-  {kind: 'translation', id: 'Xenova/m2m100_418M', name: 'M2M100', note: '100 languages · ~630 MB'},
-];
+export {LOCAL_MODELS};
 export const AUTO_MODEL = 'auto';
 
 const defaults = () => ({

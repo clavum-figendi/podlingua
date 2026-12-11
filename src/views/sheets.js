@@ -7,7 +7,8 @@ import * as library from '../services/library.js';
 import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel, resumable} from '../services/jobs.js';
 import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
 import {startOpenRouterSignIn} from '../services/openrouter-auth.js';
-import {loadPuter, signInPuter, puterSignedIn} from '../puter-client.js';
+import {LOCAL_MODELS, LOCAL_MODEL_BY_ID} from '../local-models.js';
+import {loadPuter, signInPuter, signOutPuter, puterSignedIn, puterLoaded} from '../puter-client.js';
 import {prewarmBuiltinTranslator, unknownLanguage, textDetectionAvailable} from '../browser-ai.js';
 import {player, media, load, removeBookmark} from '../services/player.js';
 import {episodeShare} from '../episode-sharing.js';
@@ -106,22 +107,34 @@ export function openProcess(id, kind = 'asr') {
   if (flow.target === flow.source) flow.target = LANGUAGES.find(code => code !== flow.source && code === String(navigator.language).split('-')[0]) || (flow.source === 'en' ? 'fr' : 'en');
   openSheet(renderProcess);
 }
-let puterRequested = false;
+let puterRequested = false, puterFailure = '';
+/** Loads Puter's SDK as soon as Puter is chosen, so the later sign-in click can open its window at once. */
+function preloadPuter() {
+  puterRequested = true; puterFailure = '';
+  loadPuter().then(() => refreshSheet(), error => { puterRequested = false; puterFailure = error.message; refreshSheet(); });
+}
+/** True when the chosen on-device speech model has a fixed language list that lacks the selected spoken language. */
+const unsupportedSpeech = () => { const languages = LOCAL_MODEL_BY_ID.get(prefs.asr.model)?.languages; return Boolean(languages) && flow.source !== 'auto' && !languages.includes(flow.source.toLowerCase().split('-')[0]); };
 function engineChoice(kind) {
   const p = providerOf(kind), local = p.id === 'local';
   const hosted = providers(kind).filter(x => x.id !== 'local');
   const keyless = ['custom', 'ollama', 'libretranslate', 'mymemory', 'puter'].includes(p.id);
   const keyMissing = !local && !getKey(kind) && !keyless;
-  if (p.id === 'puter' && !puterRequested) { puterRequested = true; loadPuter().then(() => refreshSheet(), () => { puterRequested = false; }); }
+  if (p.id === 'puter' && !puterRequested && !puterFailure) preloadPuter();
   return html`<div class="choice">
     <label class="${local ? 'on' : ''}"><input type="radio" name="engine-${kind}" value="local" data-change="flow-engine" data-kind="${kind}" ${local ? 'checked' : ''}>${icon('device')}<span><strong>This device</strong><small>Private · free</small></span></label>
     <label class="${local ? '' : 'on'}"><input type="radio" name="engine-${kind}" value="online" data-change="flow-engine" data-kind="${kind}" ${local ? '' : 'checked'}>${icon('cloud')}<span><strong>Online</strong><small>${local ? 'Faster · your API key' : p.name}</small></span></label>
   </div>
+  ${local && kind === 'asr' ? html`<select data-change="flow-local-model" aria-label="On-device speech model">${LOCAL_MODELS.filter(m => m.kind === 'asr').map(m => html`<option value="${m.id}" ${prefs.asr.model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`)}</select>
+    ${unsupportedSpeech() ? html`<p class="hint warn" role="alert">${icon('alert')}<span>${LOCAL_MODEL_BY_ID.get(prefs.asr.model).name} does not cover ${languageName(flow.source)}. Pick a Whisper model for this episode.</span></p>` : ''}` : ''}
   ${local ? '' : html`<div class="inline-fields">
     <select data-change="flow-provider" data-kind="${kind}" aria-label="Online service">${hosted.map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>
     ${p.id === 'puter' ? '' : html`<input type="password" autocomplete="off" placeholder="${keyRemembered(kind) ? 'API key (remembered)' : 'API key (kept until reload)'}" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">`}
   </div>
-  ${p.id === 'puter' ? puterSignedIn() ? html`<p class="hint">${icon('check')}Signed in with Puter. Usage counts against your Puter allowance.</p>` : html`<button type="button" class="btn wide" data-act="puter-signin">${icon('key')}Sign in with Puter</button><p class="fineprint">No API key: Puter accounts include a free allowance, then use your own Puter credits. Loads Puter’s script on this page; while Puter is selected it can read this site’s data.</p>` : ''}
+  ${p.id !== 'puter' ? '' : puterSignedIn() ? html`<p class="hint">${icon('check')}<span class="grow">Signed in with Puter. Usage counts against your Puter allowance.</span><button type="button" class="link small" data-act="puter-signout">Sign out</button></p>`
+    : puterFailure ? html`<p class="hint warn" role="alert">${icon('alert')}<span class="grow">${puterFailure}</span></p><button type="button" class="btn wide" data-act="puter-retry">${icon('refresh')}Try again</button>`
+    : !puterLoaded() ? html`<button type="button" class="btn wide" disabled>${ring(null)}Loading Puter…</button>`
+    : html`<button type="button" class="btn wide" data-act="puter-signin">${icon('key')}Sign in with Puter</button><p class="fineprint">No API key: Puter accounts include a free allowance, then use your own Puter credits. Loads Puter’s script on this page; while Puter is selected it can read this site’s data.</p>`}
   ${p.id === 'openrouter' && !getKey(kind) ? html`<button type="button" class="btn wide" data-act="openrouter-signin">${icon('key')}Sign in with OpenRouter</button><p class="fineprint">Creates a key on your own OpenRouter account. Models ending in “:free” cost nothing (about 50 requests a day; one episode needs roughly 5–15).</p>` : ''}
   ${keyMissing && p.id !== 'openrouter' ? html`<p class="hint">${icon('key')}Add a key, or open Settings › Advanced for endpoints.</p>` : ''}
   ${getKey(kind) && !keyless && keysRememberable ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
@@ -178,6 +191,7 @@ function processSteps(e) {
   const relayRequired = doTranslate && providerOf('translation').id === 'deepl' && needsDeepLRelay(prefs.translation.endpoint);
   if(relayRequired && !flow.relayConsent)throw new Error('Confirm permission for the DeepL Cloudflare relay first.');
   if(doTranslate && !modelReady('translation'))throw new Error('Select a supported translation model first.');
+  if(flow.kind === 'asr' && !flow.publisher && providerOf('asr').id === 'local' && unsupportedSpeech())throw new Error('The chosen on-device speech model does not cover this language. Pick a Whisper model.');
   const source = flow.source;
   savePrefs({source: flow.source === 'auto' ? prefs.source : flow.source, target: flow.target});
   const cloud = kind => providerOf(kind).id !== 'local';
@@ -320,13 +334,24 @@ on('click', {
     if (!e) return;
     if ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'local') prewarmBuiltinTranslator(flow.source === 'auto' ? e.doc?.language : flow.source, flow.target);
     const puterNeeded = (flow.kind === 'asr' && !flow.publisher && providerOf('asr').id === 'puter') || ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'puter');
-    if (puterNeeded && !puterSignedIn() && !await signInPuter()) return;
+    // Sign-in must be the first thing this click does: browsers block the pop-up after any other wait.
+    if (puterNeeded && !puterSignedIn()) {
+      try { if (!await signInPuter()) return; }
+      catch (error) { puterFailure = error.code === 'PUTER_LOADING' ? '' : error.message; refreshSheet(); toast(error.message, {error: error.code !== 'PUTER_LOADING'}); return; }
+      puterFailure = ''; refreshSheet();
+    }
     if (flow.kind === 'asr' && e.doc && !await ask('Replace the transcript?', {detail: 'The current transcript and translation are replaced.', confirm: 'Replace'})) return;
     enqueue(e.id, e.title, processSteps(e));
     openEpisode(e.id);
   },
   'openrouter-signin': () => startOpenRouterSignIn({episode: flow.id, kind: flow.kind}),
-  'puter-signin': async () => { if (await signInPuter()) toast('Signed in with Puter'); refreshSheet(); },
+  'puter-signin': async () => {
+    try { if (await signInPuter()) { puterFailure = ''; toast('Signed in with Puter'); } }
+    catch (error) { puterFailure = error.code === 'PUTER_LOADING' ? '' : error.message; if (error.code === 'PUTER_LOADING') toast(error.message); }
+    refreshSheet();
+  },
+  'puter-retry': () => { puterFailure = ''; if (!puterLoaded()) preloadPuter(); refreshSheet(); },
+  'puter-signout': () => { signOutPuter(); refreshSheet(); toast('Signed out of Puter'); },
   'job-cancel': el => cancel(el.dataset.id),
   'job-retry': el => retry(el.dataset.id),
   'job-dismiss': el => dismiss(el.dataset.id),
@@ -355,6 +380,7 @@ on('change', {
   'flow-relay-consent': el => { flow.relayConsent = el.checked; refreshSheet(); },
   'relay-always': el => library.saveSettings({relayFallback: el.checked}),
   'flow-remember-key': el => { rememberKey(el.dataset.kind, el.checked); refreshSheet(); },
+  'flow-local-model': el => { savePrefs({asr: {model: el.value}}); refreshSheet(); },
   'flow-engine': el => { const kind = el.dataset.kind; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
   'flow-provider': el => { flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
   'share-time': el => { share.withTime = el.checked; refreshSheet(); },

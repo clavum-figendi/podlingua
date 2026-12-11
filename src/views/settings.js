@@ -4,6 +4,7 @@ import {segmented, toggle, iconBtn, ring} from '../ui/parts.js';
 import {toast, ask} from '../ui/feedback.js';
 import {store, reload} from '../services/store.js';
 import {prefs, savePrefs, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, LOCAL_MODELS, AUTO_MODEL} from '../services/prefs.js';
+import {localModelFor} from '../local-models.js';
 import {BUILTIN_MODEL} from '../engines.js';
 import * as library from '../services/library.js';
 import {offline, enable as enableOffline, install} from '../services/offline.js';
@@ -38,12 +39,13 @@ async function measureStorage() {
   rerender();
 }
 
+const modelOption = kind => m => html`<option value="${m.id}" ${prefs[kind].model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`;
 function engine(kind) {
   const p = providerOf(kind), info = getProviderInfo(kind, p.id), local = p.id === 'local';
   const models = LOCAL_MODELS.filter(m => m.kind === kind);
   return html`
     ${field('Service', html`<select data-change="set-provider" data-kind="${kind}">${providers(kind).map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>`, info?.offer)}
-    ${local ? field('Model', html`<select data-change="set-engine" data-kind="${kind}" data-key="model">${kind === 'translation' ? html`<option value="${AUTO_MODEL}" ${prefs[kind].model === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>${'Translator' in globalThis ? html`<option value="${BUILTIN_MODEL}" ${prefs[kind].model === BUILTIN_MODEL ? 'selected' : ''}>Browser built-in · no app download</option>` : ''}` : ''}${models.map(m => html`<option value="${m.id}" ${prefs[kind].model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`)}</select>`, kind === 'translation' && 'Translator' in globalThis ? 'Best for the pair uses Chrome\'s built-in translator when it supports the languages, otherwise an open model.' : '')
+    ${local ? field('Model', html`<select data-change="set-engine" data-kind="${kind}" data-key="model">${kind === 'translation' ? html`<option value="${AUTO_MODEL}" ${prefs[kind].model === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>${'Translator' in globalThis ? html`<option value="${BUILTIN_MODEL}" ${prefs[kind].model === BUILTIN_MODEL ? 'selected' : ''}>Browser built-in · no app download</option>` : ''}` : ''}${models.filter(m => !m.pair).map(modelOption(kind))}${kind === 'translation' ? html`<optgroup label="One direction only (small)">${models.filter(m => m.pair).map(modelOption(kind))}</optgroup>` : ''}</select>`, kind === 'translation' && 'Translator' in globalThis ? 'Best for the pair uses Chrome\'s built-in translator when it supports the languages, otherwise an open model.' : '')
       : html`${kind === 'translation' ? providerModelControls(kind, {limits: true}) : field('Model', html`<input value="${prefs[kind].model}" data-change="set-engine" data-kind="${kind}" data-key="model" spellcheck="false">`)}
         ${field('Endpoint', html`<input type="url" value="${prefs[kind].endpoint}" data-change="set-engine" data-kind="${kind}" data-key="endpoint" spellcheck="false">`)}
         ${p.id === 'puter' ? html`<p class="hint">No key: Puter asks you to sign in when you start.</p>` : field('API key', html`<input type="password" autocomplete="off" value="${getKey(kind)}" data-input="set-key" data-kind="${kind}">`, keyRemembered(kind) ? 'Remembered in this browser for this service. Never included in backups or exports.' : 'Kept in memory until you reload. Never exported.')}
@@ -54,17 +56,22 @@ function engine(kind) {
     ${info ? html`<details class="fine"><summary>Privacy & limits</summary><p>${info.privacy}</p><p>${info.limitations}</p>${info.sources.map(src => html`<a href="${src.url}" target="_blank" rel="noopener noreferrer">${src.title}</a>`)}</details>` : ''}`;
 }
 
+function modelRow(m) {
+  const status = ui.models[m.id], job = ui.modelJob?.id === m.id ? ui.modelJob : null;
+  return html`<li>
+    <span class="model-icon">${job ? ring(job.progress) : icon(status === 'cached' ? 'saved' : m.kind === 'asr' ? 'wave' : 'translate')}</span>
+    <span class="grow"><strong>${m.name}</strong><small>${job ? job.message : status === 'cached' ? 'On this device' : m.note}</small></span>
+    ${job ? iconBtn('close', 'Cancel', 'model-cancel') : status === 'cached'
+      ? html`${iconBtn('check', 'Verify offline', 'model-verify', {id: m.id})}${iconBtn('trash', 'Remove', 'model-remove', {id: m.id})}`
+      : iconBtn('download', 'Download', 'model-download', {id: m.id}, ui.modelJob ? 'disabled' : '')}
+  </li>`;
+}
+/** Single-direction models stay folded away unless downloaded, in use or matching the chosen languages. */
 function modelList() {
-  return html`<ul class="list models">${LOCAL_MODELS.map(m => {
-    const status = ui.models[m.id], job = ui.modelJob?.id === m.id ? ui.modelJob : null;
-    return html`<li>
-      <span class="model-icon">${job ? ring(job.progress) : icon(status === 'cached' ? 'saved' : m.kind === 'asr' ? 'wave' : 'translate')}</span>
-      <span class="grow"><strong>${m.name}</strong><small>${job ? job.message : status === 'cached' ? 'On this device' : m.note}</small></span>
-      ${job ? iconBtn('close', 'Cancel', 'model-cancel') : status === 'cached'
-        ? html`${iconBtn('check', 'Verify offline', 'model-verify', {id: m.id})}${iconBtn('trash', 'Remove', 'model-remove', {id: m.id})}`
-        : iconBtn('download', 'Download', 'model-download', {id: m.id}, ui.modelJob ? 'disabled' : '')}
-    </li>`;
-  })}</ul>`;
+  const wanted = localModelFor(prefs.source, prefs.target), main = [], more = [];
+  for (const m of LOCAL_MODELS) (m.pair && ui.models[m.id] !== 'cached' && ui.modelJob?.id !== m.id && m.id !== wanted && m.id !== prefs.translation.model ? more : main).push(m);
+  return html`<ul class="list models">${main.map(modelRow)}</ul>
+    ${more.length ? html`<details class="fine more-models"><summary>More language pairs (${more.length})</summary><ul class="list models">${more.map(modelRow)}</ul></details>` : ''}`;
 }
 
 function guide() {
@@ -113,7 +120,7 @@ function render() {
     <details class="advanced"><summary>${icon('sliders')}<span>Advanced</span>${icon('down')}</summary>
       ${group('wave', 'Speech recognition', engine('asr'))}
       ${group('translate', 'Translation', engine('translation'))}
-      ${group('device', 'On-device models', html`${modelList()}${toggle('set-offline-only', prefs.offlineOnly, 'Use downloaded models only', 'Never contacts model hosts; missing models fail.')}<p class="fineprint">Models come from Hugging Face. Browser storage may evict them.</p>`)}
+      ${group('device', 'On-device models', html`${modelList()}${toggle('set-offline-only', prefs.offlineOnly, 'Use downloaded models only', 'Never contacts model hosts; missing models fail.')}<p class="fineprint">Models come from Hugging Face; sizes depend on your device (GPU builds are larger). Browser storage may evict them. NLLB-200 is licensed for non-commercial use only. Cohere Transcribe 2 Nano is experimental.</p>`)}
       ${group('globe', 'Service guide', guide())}
       ${group('cpu', 'Processing limits', html`<div class="grid-2">${field('Max upload (MB)', html`<input type="number" min="1" max="2000" value="${prefs.maxUploadMB}" data-change="set-pref-number" data-key="maxUploadMB">`)}${field('Timeout (s)', html`<input type="number" min="1" max="7200" value="${prefs.timeoutSeconds}" data-change="set-pref-number" data-key="timeoutSeconds">`)}</div>`)}
       ${group('refresh', 'Library automation', html`
