@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {mkdtempSync, existsSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -14,7 +14,6 @@ const FORMATS = [
   ['long.webm', 'audio/webm', ['-ac', '2', '-c:a', 'libvorbis', '-q:a', '0']],
   ['long.mp4', 'video/mp4', ['-f', 'lavfi', '-i', `color=c=blue:s=64x64:r=1:d=${SECONDS}`, '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-b:a', '24k', '-ac', '2']],
 ];
-const haveFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 let dir;
 function fixture(name, options) {
   dir ??= mkdtempSync(join(tmpdir(), 'podlingua-formats-'));
@@ -24,7 +23,6 @@ function fixture(name, options) {
 }
 
 test.describe('long episodes in formats other than MP3', () => {
-  test.skip(!haveFfmpeg, 'ffmpeg is needed to generate the audio fixtures');
   test.describe.configure({timeout: 180000});
   for (const [name, mimeType, options] of FORMATS) test(`${name}: decoded piece by piece and sent as continuous ten-minute chunks`, async ({page}) => {
     await mockNetwork(page.context());

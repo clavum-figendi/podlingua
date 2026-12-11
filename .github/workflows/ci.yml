@@ -36,6 +36,13 @@ jobs:
         run: npm test
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - name: Ensure ffmpeg is available for audio format tests
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffmpeg -version
       - name: UI and accessibility tests (builds the app)
         run: npm run test:ui
       - name: Committed Pages output matches the source
