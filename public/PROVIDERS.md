@@ -1,5 +1,11 @@
 # Podlingua provider guide
 
+### Local speech and early translation
+
+[Distil-Whisper Small.en](https://huggingface.co/onnx-community/distil-small.en) is an English-only 166M parameter option for local transcription. Select a multilingual Whisper model for German or other languages. Download time, memory use and throughput depend on the device. The browser can start translating during transcription with an already installed language pair in automatic or browser mode. Results are reused only for matching source text and languages.
+
+### Provider reference
+
 Public documentation rechecked **2026-11-18**. This is a dated research snapshot, not a promise of account eligibility, production capacity, current model availability, or browser connectivity. No paid inference, account creation or real credentialed entitlement checks were made. Anonymous model GET/OPTIONS probes are not authenticated inference verification.
 
 `src/provider-info.js` is display-only metadata. It does not change the engines or enable new adapters. The unique key is **kind + id**, not id alone. `providerInfo` (alias `providerCatalog`) covers the adapters in `src/engines.js`; `localModels` (alias `modelCatalog`) covers the worker allowlist; `providerExtras` contains explicitly **not-integrated** service capabilities. `getProviderInfo(kind, id)` returns the matching integrated record or undefined.

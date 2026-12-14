@@ -136,7 +136,7 @@ export async function addByAddress(input) {
   }
 }
 
-export async function subscribe(url) { const feed = await catalog.subscribe(url, net()); await reload(); ensurePersistent(); return feed; }
+export async function subscribe(url, preview) { const feed = await catalog.subscribe(url, net(), preview); await reload(); ensurePersistent(); return feed; }
 export const previewFeed = url => fetchFeed(url, net());
 export async function keepEpisode(episode) {
   const existing = await getEpisode(episode.id);

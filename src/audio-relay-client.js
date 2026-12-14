@@ -1,3 +1,4 @@
+import {relayLabel} from './relay-pool.js';
 import {fetchMedia} from './library-services.js';
 import {hasFeedCredentials} from './connections.js';
 import {podigeeMediaURL} from '../server/cloudflare-relay.mjs';
@@ -28,13 +29,20 @@ function failure(status, reason) {
   return `The audio relay could not retrieve the recording (HTTP ${status}). Try later or attach a saved file.`;
 }
 
-export async function fetchRelayAudio(url, {consent = false, signal, onProgress, maxMB = 100, fetchFn = fetch, endpoint = AUDIO_RELAY_ENDPOINT} = {}) {
+export async function fetchRelayAudio(url, {consent = false, preferDirect = false, signal, onProgress, maxMB = 100, fetchFn = fetch, endpoint = AUDIO_RELAY_ENDPOINT} = {}) {
   if (!consent) throw new Error('Permission is required to send this recording URL through the Podlingua relay.');
   if (!supportsAudioRelay(url)) throw new Error('This recording is private or not supported by the Podlingua relay.');
   if (!endpoint) throw new Error('Assisted audio download is currently unavailable. Use the publisher download option.');
   let message;
   try {
     return await fetchMedia(url, {signal, onProgress, maxMB: Math.min(maxMB, 200), fetchFn: async (_, options) => {
+      const known = preferDirect && podigeeMediaURL(url, publishedMedia.get(url));
+      if (known) {
+        const direct = await fetchFn(known, {...options, redirect:'error'}).catch(() => null);
+        options.signal.throwIfAborted();
+        if (direct?.status === 200 && /^audio\//i.test(direct.headers.get('Content-Type') || '')) return direct;
+        await direct?.body?.cancel().catch(() => {});
+      }
       const response = await relayRequest(endpoint, url, options.signal, fetchFn);
       if (response.ok) return response;
       const data = await response.json().catch(() => null);
@@ -42,7 +50,7 @@ export async function fetchRelayAudio(url, {consent = false, signal, onProgress,
       message = failure(response.status, reason);
       if (response.status === 502 && /^audio_unavailable_(url|redirect)$/.test(reason)) {
         const alternate = podigeeMediaURL(url, data?.alternate) || podigeeMediaURL(url, publishedMedia.get(url));
-        if (alternate) {
+        if (alternate && alternate !== known) {
           options.signal.throwIfAborted();
           onProgress?.({loaded: 0, status: 'Trying publisher media'});
           const media = await fetchFn(alternate, {...options, redirect: 'error'});
@@ -55,6 +63,6 @@ export async function fetchRelayAudio(url, {consent = false, signal, onProgress,
   } catch (error) {
     if (signal?.aborted || error.name === 'TimeoutError') throw error;
     if (error.code !== 'MEDIA_NETWORK_BLOCKED' && error.code !== 'MEDIA_HTTP') throw error;
-    throw Object.assign(new Error(message || 'Could not reach the Cloudflare audio relay. Check your connection or attach the recording.'), {code: 'MEDIA_NETWORK_BLOCKED'});
+    throw Object.assign(new Error(message || 'Could not reach the ' + relayLabel() + ' audio relay. Check your connection or attach the recording.'), {code: 'MEDIA_NETWORK_BLOCKED'});
   }
 }

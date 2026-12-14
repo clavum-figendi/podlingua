@@ -11,7 +11,7 @@ import {additionalTranslationProviders, providerSetupIssue, isRivaTranslation, r
 // Provider adapters are independent implementations of the documented public APIs.
 const catalog = rows => rows.map(([id,name,model,endpoint,description]) => ({id,name,model,endpoint,description:description || 'User account/key required. Browser CORS support depends on the service; charges and quotas may apply.'}));
 export const asrProviders = catalog([
-  ['local','On-device speech models','Xenova/whisper-tiny','','Runs in this browser: Whisper Tiny to Large v3 Turbo (MIT weights) or Cohere Transcribe 2 Nano (Apache-2.0, experimental). Downloads the model once, never uploads audio. No speaker diarization.'],
+  ['local','On-device speech models','Xenova/whisper-tiny','','Runs in this browser: Whisper Tiny to Large v3 Turbo or Distil-Whisper Small.en (MIT weights) or Cohere Transcribe 2 Nano (Apache-2.0, experimental). Downloads the model once, never uploads audio. No speaker diarization.'],
   ['openai','OpenAI','whisper-1','https://api.openai.com/v1'],
   ['groq','Groq','whisper-large-v3-turbo','https://api.groq.com/openai/v1'],
   ['together','Together AI','openai/whisper-large-v3','https://api.together.xyz/v1'],
@@ -152,19 +152,20 @@ export async function transcribe(file,config,opts={}) {
     // Hosted Whisper endpoints accept long files (25 MB ≈ 13 min of 16 kHz WAV):
     // fewer, larger requests stay inside per-minute request limits and minimum billing units.
     const chunkSeconds=c.provider==='local'?LOCAL_CHUNK_SECONDS:HOSTED_CHUNK_SECONDS;
+    const firstMinute = c.provider !== 'local' && c.firstMinute === true;
     const requested=unknownLanguage(c.source)?undefined:c.source;
-    const identity=await digest({provider:c.provider,endpoint:c.endpoint,model:c.model,source:requested||'',size:file.size,chunkSeconds});
+    const identity=await digest({provider:c.provider,endpoint:c.endpoint,model:c.model,source:requested||'',size:file.size,chunkSeconds,...(firstMinute ? {firstMinute} : {})});
     const resume=opts.resume;
     if(resume && (resume.identity!==identity || !Number.isInteger(resume.next) || resume.next<0 || !Array.isArray(resume.segments)))throw new Error('The audio, language, model or service changed. Start a new transcript instead of resuming.');
     onProgress({status:'decoding'});
-    const stream=pcmChunks(file,chunkSeconds,operation.signal,maxUpload*1024*1024,{uploadBudget:c.provider==='local'?Infinity:maxUpload*1024*1024});
-    // Look ahead over the first decoded piece so language identification can use its loudest excerpts.
-    const ahead=[];
-    // Read by hand: leaving a for-await early would close the stream and drop the rest of the episode.
-    for(let next;ahead.length<24&&!(next=await stream.next()).done;){ahead.push(next.value);if(next.value.pieceEnd)break;}
+    const stream=pcmChunks(file,chunkSeconds,operation.signal,maxUpload*1024*1024,{firstMinute,uploadBudget:c.provider==='local'?Infinity:maxUpload*1024*1024});
+    // Start the worker while the browser opens the recording. Only language detection needs lookahead.
     if(c.provider==='local')local=localRunner(operation.signal,onProgress);
     const languages = c.provider === 'local' && LOCAL_MODEL_BY_ID.get(c.model)?.languages;
     let language=requested || resume?.language || (languages?.length === 1 ? languages[0] : undefined);
+    const ahead=[];
+    // Read by hand: leaving a for-await early would close the stream and drop the rest of the episode.
+    if(local && !language)for(let next;ahead.length<24&&!(next=await stream.next()).done;){ahead.push(next.value);if(next.value.pieceEnd)break;}
     if(!language && c.provider==='local')language=await detectSpokenLanguage(local,ahead,c,operation.signal,onProgress);
     const segments=resume?[...resume.segments]:[];
     let index=0;
@@ -237,10 +238,17 @@ export async function translate(doc,config,opts={}) {
         return [...await sendSplitting(batch.slice(0,half)),...await sendSplitting(batch.slice(half))];
       }
     };
-    const translations=opts.resume?[...opts.resume.translations]:[];
+    const early = opts.early;
+    const reuse = builtin && early && early.source === source && early.target === c.target &&
+      early.translations.length === early.texts.length && early.texts.every((text, i) => doc.segments[i]?.text === text);
+    const translations = opts.resume ? [...opts.resume.translations] : reuse ? [...early.translations] : [];
+    if (translations.length) opts.onCheckpoint?.({identity, translations:[...translations]});
     for(let i=translations.length;i<doc.segments.length;) {
       operation.signal.throwIfAborted();
-      let batch=doc.segments.slice(i,i+maxBatchSegments(c)).map(s=>s.text);
+      // Show the first on-device result immediately. Hosted batch sizes stay
+      // unchanged to preserve request counts, rate limits and billing.
+      const limit = !i && c.provider === 'local' ? 1 : maxBatchSegments(c);
+      let batch=doc.segments.slice(i,i+limit).map(s=>s.text);
       if(batch.some(t=>typeof t!=='string'||t.length>4000)) throw new Error('Translation segment exceeds 4000 characters. Split it first.');
       let size=0,count=0;
       for(const text of batch){if(count && size+text.length>characters)break;size+=text.length;count++;}
@@ -552,13 +560,22 @@ export async function* decodePieces(file,signal,maxBytes){
  * Streams transcription chunks over decoded pieces. The tail of each piece is carried into the next,
  * so every cut still lands in a quiet moment rather than at a part boundary.
  */
-export async function* pcmChunks(file,seconds,signal,maxBytes,{uploadBudget=Infinity}={}){
+export async function* pcmChunks(file,seconds,signal,maxBytes,{uploadBudget=Infinity,firstMinute=false}={}){
   let carry=null,start=0,uploaded=0;
   for await(const piece of decodePieces(file,signal,maxBytes)){
     let pcm=piece.pcm;
     if(carry){const merged=new Float32Array(carry.length+pcm.length);merged.set(carry);merged.set(pcm,carry.length);pcm=merged;carry=null;}
     if(Number.isFinite(uploadBudget)&&Number.isFinite(piece.duration)&&!uploaded&&piece.duration*32000>uploadBudget)throw new Error('Decoded WAV chunks exceed your total upload budget. Increase the budget explicitly or shorten the audio. No requests sent.');
-    const chunks=chunkPCM(pcm,seconds),hold=piece.last?0:1,total=Number.isFinite(piece.duration)?piece.duration:piece.last?start+pcm.length/16000:NaN;
+    // A short first upload reduces time to first text. Reuse the same quiet
+    // cut logic and keep subsequent uploads at the provider's normal size.
+    const first = firstMinute && !start && seconds > 60 && pcm.length > 120 * 16000
+      ? chunkPCM(pcm.subarray(0, 61 * 16000), 60)[0] : null;
+    const chunks = chunkPCM(first ? pcm.subarray(first.pcm.length) : pcm, seconds);
+    if (first) {
+      for (const chunk of chunks) chunk.offset += first.pcm.length / 16000;
+      chunks.unshift(first);
+    }
+    const hold=piece.last?0:1,total=Number.isFinite(piece.duration)?piece.duration:piece.last?start+pcm.length/16000:NaN;
     if(piece.last && Number.isFinite(uploadBudget) && !Number.isFinite(piece.duration) && pcm.length*2+chunks.length*44>uploadBudget-uploaded)throw new Error('Decoded WAV chunks exceed your total upload budget. Increase the budget explicitly or shorten the audio. No requests sent.');
     for(let i=0;i<chunks.length-hold;i++){
       const offset=start+chunks[i].offset;
@@ -603,7 +620,7 @@ function localRunner(signal,onProgress=()=>{}) {
   signal.throwIfAborted();
   if(typeof Worker==='undefined')throw new Error('Web Workers are required for browser inference.');
   const worker=new Worker(new URL('./inference-worker.js',import.meta.url),{type:'module'});
-  let serial=0,pending;
+  let serial=0,pending,workerFailure;
   const rejectPending=error=>{if(pending){pending.reject(error);pending=undefined;}};
   const abort=()=>{worker.terminate();rejectPending(signal.reason || new DOMException('Cancelled','AbortError'));};
   signal.addEventListener('abort',abort,{once:true});
@@ -613,9 +630,14 @@ function localRunner(signal,onProgress=()=>{}) {
     const p=pending;pending=undefined;
     if(data.error)p.reject(new Error(data.error));else p.resolve(data.result);
   };
-  worker.onerror=()=>{globalThis.dispatchEvent?.(new Event('podlingua:asset-error'));rejectPending(new Error('Local model worker failed. Check available memory, model downloads and browser support. If Podlingua was just updated, reload the page.'));};
+  worker.onerror=()=>{
+    // Startup can fail before decoding yields the first audio chunk.
+    workerFailure = new Error('Local model worker failed. Check available memory, model downloads and browser support. If Podlingua was just updated, reload the page.');
+    rejectPending(workerFailure);
+    globalThis.dispatchEvent?.(new Event('podlingua:asset-error'));
+  };
   return {
-    run(job){signal.throwIfAborted();if(pending)throw new Error('Local inference is already running.');return new Promise((resolve,reject)=>{pending={id:++serial,resolve,reject};const payload=workerPayload(job);worker.postMessage({id:serial,job:payload.job},payload.transfer);});},
+    run(job){signal.throwIfAborted();if(workerFailure)throw workerFailure;if(pending)throw new Error('Local inference is already running.');return new Promise((resolve,reject)=>{pending={id:++serial,resolve,reject};const payload=workerPayload(job);worker.postMessage({id:serial,job:payload.job},payload.transfer);});},
     close(){signal.removeEventListener('abort',abort);worker.terminate();rejectPending(new DOMException('Local worker closed','AbortError'));},
   };
 }

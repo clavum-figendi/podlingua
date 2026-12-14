@@ -94,11 +94,11 @@ export async function downloadEpisode(id,{signal,onProgress}={}){
   try{
     const maxMB=Number(state.settings?.maxDownloadMB)||100;
     let audio;
-    try{audio=await fetchMedia(before.audioUrl,{signal,onProgress,maxMB,proxy:state.settings?.proxy,allowProxy:state.settings?.allowProxy});}
+    try{audio=await fetchMedia(before.audioUrl,{signal,onProgress,maxMB,proxy:state.settings?.allowProxy ? state.settings.proxy : '',allowProxy:state.settings?.allowProxy});}
     catch(error){
       // The publisher blocks browser copies: with the user's standing relay permission, fetch it through the relay instead of asking.
-      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||state.settings?.proxy||!supportsAudioRelay(before.audioUrl))throw error;
-      audio=await fetchRelayAudio(before.audioUrl,{consent:true,signal,onProgress,maxMB});
+      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||(state.settings?.allowProxy && state.settings?.proxy)||!supportsAudioRelay(before.audioUrl))throw error;
+      audio=await fetchRelayAudio(before.audioUrl,{consent:true,preferDirect:true,signal,onProgress,maxMB});
     }
     const after=await getEpisode(id);if(!after||after.audioUrl!==before.audioUrl)throw new Error('Episode was deleted or its media URL changed during download.');
     const saved=await saveEpisode({...after,audio,downloadedAt:Date.now()});

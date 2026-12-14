@@ -643,3 +643,8 @@ kbd { display: inline-block; min-width: 2em; padding: 2px 8px; border: 1px solid
 @media (max-width: 760px) {
   .lang-bar:has(.reader-find) > :not(.reader-find) { display: none; }
 }
+
+.reader-live { display: flex; flex: 1 0 100%; align-items: center; gap: 8px; padding: 4px 8px 4px 12px; border-radius: 12px; background: var(--lagoon-soft); color: var(--lagoon-text); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.reader-live [role="status"] { flex: 1; }
+.has-draft.layout-target .seg:not(:has(.tr)) .src { display: block; }
+#relay-origins { resize: vertical; min-height: 6rem; width: 100%; }

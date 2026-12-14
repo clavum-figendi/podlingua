@@ -1,5 +1,22 @@
 # Restricted audio relay
 
+## Run a personal podcast relay
+
+Choose one of these standalone servers from the repository root. Neither requires npm dependencies or a Cloudflare account.
+
+```sh
+# Node 22 or newer
+node server/node-relay.mjs
+# Deno 2
+deno run --allow-env=PORT,HOST,FEED_HOSTS --allow-net server/deno-relay.mjs
+```
+
+Open **Settings → Advanced → Podcast relays** in the published app. Replace the default with `http://127.0.0.1:8787` for Node or `http://127.0.0.1:8788` for Deno. Choose **Apply servers**, then confirm. Local network access may require browser permission. Use a trusted HTTPS origin on other devices. The address must serve the routes at its root. Verify with `curl http://127.0.0.1:8787/health`. The version identifies the shared protocol.
+
+- Both default to loopback. Override `HOST` and `PORT` as needed. Only the app origin `https://clavum-figendi.github.io` is accepted for browser requests. Origin checks are not authentication. Keep these personal servers private, restrict outbound access to public networks and set bandwidth limits before exposing a service.
+- Each process shares a one-minute budget of six audio and thirty text requests among all clients. Restarting resets the counters. Audio streams up to 200 MiB. Text is bounded to 32 MiB. The host list in `portable-relay.mjs` restricts feeds and redirects. Add exact trusted feed hostnames with `FEED_HOSTS=feeds.example.com,transcripts.example.com`. Audio still uses the shared podcast audio list.
+- Up to four trusted origins rotate per request. Only network failures, HTTP 429, 503 and 504 allow another server to be tried. The app never silently adds the default to a custom list. Clearing it via **Use default** restores Cloudflare. Each selected operator can see the podcast URL and content. AI services, including the separate DeepL relay, are unchanged.
+
 ## Worker source update (cf-4)
 
 The Worker requires a separate deployment. Publishing GitHub Pages only updates the browser client. After uploading cf-4, check that `/health` reports `cf-4` and both routes. Keep the existing limiter bindings.

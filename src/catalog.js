@@ -74,7 +74,14 @@ async function mergeFeed(feed,generation,requireExisting=false,expectedUrl,archi
  if(archive){const latest=await read('subscriptions',feed.id);for(const field of ['title','description','author','image','link','language','funding','newFeedUrl']){if(Object.hasOwn(latest,field))feed[field]=latest[field];else delete feed[field];}}
  const subscription=await saveSubscription({...feed,episodeCount:saved.length,updatedAt:Date.now(),lastRefresh:Date.now()});const {applyFreshEpisodePolicy}=await import('./parity.js');await applyFreshEpisodePolicy(subscription,saved,previousIds,await listEpisodes(),{currentId:(await getAppState()).lastEpisodeId});return {...feed,...subscription,episodes:saved};
 });}
-export async function subscribe(url,options={}) {const id=safeUrl(url);if(!id)throw new Error('Invalid HTTPS subscription URL.');const snapshot=await feedLock(id,async()=>({generation:await feedGeneration(id),existing:await read('subscriptions',id)}));const source=snapshot.existing?.url||id;return mergeFeed(canonicalFeed(await fetchFeed(source,options),id,source),snapshot.generation,!!snapshot.existing,source);}
+export async function subscribe(url, options={}, preview) {
+  const id = safeUrl(url);
+  if (!id) throw new Error('Invalid HTTPS subscription URL.');
+  const snapshot = await feedLock(id, async () => ({generation:await feedGeneration(id), existing:await read('subscriptions',id)}));
+  const source = snapshot.existing?.url || id;
+  const feed = !snapshot.existing && preview?.url === source ? preview : await fetchFeed(source,options);
+  return mergeFeed(canonicalFeed(feed,id,source),snapshot.generation,!!snapshot.existing,source);
+}
 const canonicalFeed=(feed,id,url)=>({...feed,id,url,episodes:feed.episodes.map(e=>({...e,feedId:id}))});
 async function snapshotFeed(id){const snapshot=await feedLock(id,async()=>({subscription:await read('subscriptions',id),generation:await feedGeneration(id)}));if(!snapshot.subscription)throw new Error('Subscription no longer exists.');return snapshot;}
 export async function refreshSubscription(id,options={}) {const {subscription,generation}=await snapshotFeed(id);return mergeFeed(canonicalFeed(await fetchFeed(subscription.url,options),id,subscription.url),generation,true,subscription.url);}

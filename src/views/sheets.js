@@ -1,3 +1,4 @@
+import {relayLabel} from '../relay-pool.js';
 import {html, on, clock, duration, shortDate, plainText, safeHref, pickFiles, downloadBlob, go} from '../ui/dom.js';
 import {icon} from '../ui/icons.js';
 import {cover, iconBtn, ring, toggle as switchControl} from '../ui/parts.js';
@@ -38,6 +39,7 @@ function renderEpisode() {
   const e = store.byId.get(episodeId);
   if (!e) return html`${close}<p class="muted">This episode was removed.</p>`;
   const feed = feedOf(e), playing = player.id === e.id && !media.paused, notes = plainText(e.description);
+  const preview = activeJob(e.id)?.preview;
   const resumeAt = !e.played && e.position > 5 ? e.position : 0;
   return html`${close}
     <header class="sheet-hero">
@@ -50,8 +52,9 @@ function renderEpisode() {
     </header>
     <div class="action-row">
       <button type="button" class="btn primary" data-act="play" data-id="${e.id}" ${!e.audio && !e.audioUrl ? 'disabled' : ''}>${icon(playing ? 'pause' : 'play')}${playing ? 'Pause' : resumeAt ? `Resume ${clock(resumeAt)}` : 'Play'}</button>
-      <button type="button" class="btn" data-act="sheet-read" data-id="${e.id}">${icon('transcript')}Read along</button>
+      <button type="button" class="btn" data-act="sheet-read" data-id="${e.id}">${icon('transcript')}${preview ? 'Read now' : 'Read along'}</button>
     </div>
+    ${preview ? html`<p class="fineprint" role="status">${preview.live.kind === 'asr' ? preview.segments.length + ' lines transcribed' : preview.live.translated + ' of ' + preview.segments.length + ' lines translated'}. Read now while processing continues.</p>` : ''}
     <div class="icon-row">
       ${iconBtn(inQueue(e.id) ? 'queued' : 'queue', inQueue(e.id) ? 'In queue' : 'Queue', 'queue-toggle', {id: e.id}, `labelled ${inQueue(e.id) ? 'on' : ''}`)}
       ${e.audio ? iconBtn('saved', 'Saved', 'sheet-undownload', {id: e.id}, 'labelled on') : e.audioUrl ? iconBtn('download', 'Download', 'sheet-download', {id: e.id}, 'labelled') : ''}
@@ -99,7 +102,7 @@ export function openProcess(id, kind = 'asr') {
   if (!e) return;
   const feedLanguage = String(feedOf(e)?.language || '').toLowerCase().split('-')[0];
   Object.assign(flow, {
-    id, kind, relayConsent: false,
+    id, kind, relayConsent: false, firstMinute: false,
     source: e.doc?.language && !['auto', 'unknown', 'und'].includes(e.doc.language) ? e.doc.language : prefs.source !== 'auto' ? prefs.source : LANGUAGES.includes(feedLanguage) ? feedLanguage : 'auto',
     target: prefs.target, translate: true,
     publisher: kind === 'asr' && !!e.transcripts?.length,
@@ -172,7 +175,8 @@ function renderProcess() {
   const sourceMissing = doTranslate && trLocal && flow.source === 'auto' && !detectable;
   // The uploaded WAVs can be substantially larger than the compressed file.
   // Feed durations are estimates, so only the decoder enforces the actual cap.
-  const wavMB = flow.kind === 'asr' && !flow.publisher && ['openai', 'groq', 'custom', 'together'].includes(providerOf('asr').id)
+  const chunked = flow.kind === 'asr' && !flow.publisher && ['openai', 'groq', 'custom', 'together'].includes(providerOf('asr').id);
+  const wavMB = chunked
     ? Math.ceil(Number(e.duration) * 32000 / 1048576) : 0;
   const unsupported = (flow.kind === 'asr' && !flow.publisher && asrLocal && unsupportedSpeech())
     || (doTranslate && trLocal && !compatibleTranslation(LOCAL_MODEL_BY_ID.get(prefs.translation.model)));
@@ -202,6 +206,7 @@ function renderProcess() {
       <label class="${flow.publisher ? '' : 'on'}"><input type="radio" name="words" value="speech" data-change="flow-words" ${flow.publisher ? '' : 'checked'}>${icon('wave')}<span><strong>Speech recognition</strong><small>From the audio</small></span></label>
     </div>` : ''}
     ${flow.kind === 'asr' && !flow.publisher ? html`<h3 class="mini-heading">Transcribe on</h3>${engineChoice('asr')}` : ''}
+    ${chunked && (!e.duration || e.duration > 120) ? switchControl('flow-first-minute', flow.firstMinute, 'Transcribe the first minute sooner', 'Send a short first chunk, then use normal batches. This can add a billable request.') : ''}
     ${wavMB > prefs.maxUploadMB ? html`<p class="hint warn">${icon('alert')}<span>About ${wavMB} MB of WAV audio would exceed your ${prefs.maxUploadMB} MB upload limit. Choose This device or adjust Settings › Advanced › Processing limits.</span></p>` : ''}
     ${doTranslate ? html`<h3 class="mini-heading">Translate on</h3>${engineChoice('translation')}` : ''}
     ${relayRequired ? html`<div class="callout"><strong>DeepL needs a browser relay</strong><p class="small">DeepL blocks direct browser calls. Podlingua's Cloudflare receives the text and your DeepL API key, forwards them only to DeepL, and does not store them. Your DeepL API allowance applies; no automatic retry or provider switch.</p><label class="check"><input type="checkbox" data-change="flow-relay-consent" ${flow.relayConsent ? 'checked' : ''}>Allow DeepL relay for this operation</label></div>` : ''}
@@ -226,7 +231,7 @@ function processSteps(e) {
     if (flow.publisher) steps.push({kind: 'publisher'});
     else {
       if (!e.audio) steps.push({kind: 'download'});
-      steps.push({kind: 'asr', config: engineConfig('asr', {source, allowDownload: true, allowCloud: cloud('asr')})});
+      steps.push({kind: 'asr', config: engineConfig('asr', {source, firstMinute: flow.firstMinute, allowDownload: true, allowCloud: cloud('asr')})});
     }
   }
   if (doTranslate) {
@@ -255,7 +260,7 @@ function renderHelp() {
     <p class="muted">${e.title}: the publisher doesn't allow direct copying in the browser.</p>
     ${canRelay ? html`<div class="callout">
         <strong>${icon('zap')}Fetch it for me</strong>
-        <p class="small">Passes the recording through Podlingua's Cloudflare relay (known podcast hosts, up to your download limit, at most 200 MB). For blocked Podigee redirects, the browser may fetch the same episode directly from Podigee. No audio goes to AI services in this step.</p>
+        <p class="small">Passes the recording through ${relayLabel()} (known podcast hosts, up to your download limit, at most 200 MB). For blocked Podigee redirects, the browser may fetch the same episode directly from Podigee. No audio goes to AI services in this step.</p>
         ${relayError ? html`<p class="hint warn" role="alert">${relayError}</p>` : ''}
         ${relay ? html`<div class="job-line">${ring(relay.progress)}<span>${relay.message}</span><button type="button" class="btn small ghost" data-act="relay-cancel">Cancel</button></div>`
           : html`<button type="button" class="btn primary wide" data-act="relay-start">${icon('download')}Use relay</button>
@@ -426,6 +431,7 @@ on('click', {
   'share-file': () => { const e = store.byId.get(share.id); const ext = (e.audio.type.split('/')[1] || 'bin').replace('mpeg', 'mp3').replace('x-', ''); downloadBlob(e.audio, e.audio.name || `${e.title.replace(/[\\/:*?"<>|]/g, '_')}.${ext}`); },
 });
 on('change', {
+  'flow-first-minute': el => { flow.firstMinute = el.checked; },
   'flow-source': el => { flow.source = el.value; refreshSheet(); },
   'flow-target': el => { flow.target = el.value; if (flow.kind === 'asr') flow.translate = true; refreshSheet(); },
   'flow-words': el => { flow.publisher = el.value === 'publisher'; refreshSheet(); },
@@ -434,8 +440,8 @@ on('change', {
   'flow-remember-key': el => { rememberKey(el.dataset.kind, el.checked); refreshSheet(); },
   'flow-local-translation': el => { savePrefs({translation: {model: el.value}}); refreshSheet(); },
   'flow-local-model': el => { savePrefs({asr: {model: el.value}}); refreshSheet(); },
-  'flow-engine': el => { const kind = el.dataset.kind; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
-  'flow-provider': el => { flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
+  'flow-engine': el => { const kind = el.dataset.kind; if (kind === 'asr') flow.firstMinute = false; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
+  'flow-provider': el => { if (el.dataset.kind === 'asr') flow.firstMinute = false; flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
   'share-time': el => { share.withTime = el.checked; refreshSheet(); },
 });
 on('input', {'flow-key': el => setKey(el.dataset.kind, el.value)});

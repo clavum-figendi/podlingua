@@ -8,6 +8,12 @@ An **unofficial, independent browser podcast manager** with the transcription/tr
 - [GPL-3.0 license](LICENSE)
 - [Dependency inventory](public/dependency-inventory.json) and [verbatim dependency notices](public/THIRD_PARTY_NOTICES.txt)
 
+## Read while processing
+
+Choose **Read now** once the first speech chunk or translated batch arrives. Find, listen and follow new lines while processing continues. Cancelling discards the temporary view and preserves completed documents. Activity keeps resumable checkpoints.
+
+An installed browser translation pack can translate alongside speech recognition when using automatic or browser translation. Other translation engines start after transcription and show completed batches. For supported online speech services, **Transcribe the first minute sooner** splits long recordings near the first minute and can add a billable request. It starts off.
+
 ## Using it
 
 Four tabs and a player — **Listen**, **Discover**, **Library**, **Words** — plus **Settings** (a gear). On phones they sit in a bottom tab bar; on larger screens in a left rail.
@@ -28,7 +34,7 @@ Interface type is Atkinson Hyperlegible Next (UI) and Literata (reading), both O
 
 ### Guided transcript and translation actions
 
-**Current relay status:** assisted download uses an independent Cloudflare Worker in the dedicated Podlingua account. Paloma's relay remains disabled and has no app connection. Cloudflare confirmed Workers Free during deployment; no paid upgrade was made. Users do not need a Cloudflare account or VPN. See `server/README.md` for current bounds and the distinction from the retired Node relay.
+**Podcast relays** default to the dedicated Cloudflare Worker. To move traffic off that account, [run Node or Deno](server/README.md) and replace the address under **Settings → Advanced → Podcast relays**. The app rotates requests within your list and combines concurrent reads of the same feed.
 
 Transcription and translation start from **Read along** on any episode, in the player, or in batch from the Library menu. The sheet shows missing prerequisites (audio, a transcript, an explicit spoken language for on-device translation), lets you pick a publisher transcript when the feed advertises one, and lists the steps that will run. Progress, cancellation and retry appear in the episode sheet, the mini player and **Activity**. Errors and cancellation are never reported as success.
 
@@ -75,7 +81,7 @@ No audio is sent to GitHub. GitHub Pages serves static app assets only. Local in
 
 Hosted presets are protocol integrations, **not a guarantee of browser CORS access, account entitlement, an available model, a free allowance, or successful live requests**. DeepL explicitly blocks direct browser requests: the official Free/Pro presets now use a dedicated, restricted Podlingua Cloudflare relay after explicit permission to transfer transcript text and your own DeepL key. The relay stores neither and can contact only DeepL's two fixed translation endpoints; it has no shared key. A trusted custom compatible backend remains configurable. Other services may require an HTTPS endpoint you operate with correct CORS and authentication. The separate public-audio relay still supports only its documented podcast-host allowlist. No personal server is exposed. Do not bypass a service's access controls. Presets and model identifiers are editable because provider offerings change. No provider fallbacks occur; the only automatic re-send is of a request the provider rejected with a short rate limit.
 
-**Blocked podcasts:** many podcast servers send no CORS headers, so browsers cannot read their feeds or copy their audio. After one tap on **Use relay** (or *Settings › Use the Podlingua relay for blocked podcasts*), feeds, publisher transcripts, chapters and recordings from known podcast hosts are fetched through Podlingua's Cloudflare relay; downloads then never stop at the “Get the audio” sheet. Tokenized or credentialed feeds and custom-proxy requests never use it. See `server/README.md` (the relay needs the cf-2 redeploy).
+**Blocked podcasts** can use the selected relay with your permission. Choose **Use relay** once or enable **Use the Podlingua relay for blocked podcasts** in Settings. This covers public feeds, publisher transcripts, chapters and supported audio hosts. Private links and custom proxy requests stay out of the relay pool.
 
 **Long episodes and formats:** MP3 episodes (most podcasts) are decoded in frame-aligned fifteen-minute parts. Everything else the browser can decode — M4A/MP4/MOV (AAC, ALAC), Ogg and WebM/Matroska (Opus, Vorbis), FLAC, WAV, ADTS AAC and the audio track of video files — is demuxed with [Mediabunny](https://mediabunny.dev) and decoded with WebCodecs in five-minute pieces, so memory stays flat and transcription works up to four hours whatever the container. Browsers without WebCodecs audio decoding fall back to whole-file decoding with the old one-hour / 256 MB limit. On-device Whisper runs on the GPU through WebGPU where available and falls back to WebAssembly if GPU weights are missing offline or the GPU fails. Publisher JSON transcripts that carry one word per segment are regrouped into sentences (keeping word timings) before reading and translation.
 

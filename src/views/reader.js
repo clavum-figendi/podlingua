@@ -5,12 +5,19 @@ import {openSheet, closeSheet, toast} from '../ui/feedback.js';
 import {coverOf, showTitle} from '../services/store.js';
 import {prefs, savePrefs, engineConfig, providerOf, languageName} from '../services/prefs.js';
 import {activeJob, failedJob, jobLabel} from '../services/jobs.js';
-import {player, media, current, seek, resume, setRate, setSleep, sleepRemaining, markLoop, clearLoop, setLoop, addBookmark, analyzeClarity, setClarity, next, pictureInPicture} from '../services/player.js';
+import {player, media, current as savedEpisode, seek, resume, setRate, setSleep, sleepRemaining, markLoop, clearLoop, setLoop, addBookmark, analyzeClarity, setClarity, next, pictureInPicture} from '../services/player.js';
 import {lineIndexAt, lineToHear, stepLine} from '../study.js';
 import {findWord, saveWord, removeWord, savedForms, wordsRevision} from '../services/words.js';
 import {activeSegments, tokenize, exportTranscript} from '../core.js';
 import {lookup, needsDeepLRelay} from '../engines.js';
 import * as library from '../services/library.js';
+
+// Only the reader sees drafts. Everything else continues to use the last
+// completed episode until the background job has committed successfully.
+function current() {
+  const episode = savedEpisode(), preview = episode && activeJob(episode.id)?.preview;
+  return preview ? {...episode, doc: preview} : episode;
+}
 
 const ui = {search: false, q: '', follow: true, scrubbing: false, lookup: null, lookupConsent: false, chapters: null, chaptersFor: ''};
 // Line-by-line listening: `line` is the line being heard, `heard` the one just finished (for replay).
@@ -30,7 +37,7 @@ function sourceMarkup(s, lang) {
   }
   return out + esc(s.text.slice(cursor));
 }
-let memo = {key: '', markup: ''};
+let memo = {key: ''};
 /**
  * Content fingerprint of a transcript (FNV-1a over its text). The episode record is rewritten every few
  * seconds while playing (position), so its revision cannot key the rendered transcript: that would rebuild
@@ -50,20 +57,39 @@ function docSignature(doc) {
   signatures.set(doc, sig);
   return sig;
 }
+function translationMarkup(s, doc) {
+  return s.translation === undefined ? '' : `<span class="tr" lang="${esc(doc.targetLanguage)}" dir="auto">${words(s.translation, doc.targetLanguage, 'tr')}</span>`;
+}
+
+function lineMarkup(s, i, doc) {
+  const r = prefs.reader;
+  return `<p class="seg" data-i="${i}">${r.timestamps ? `<button type="button" class="ts" data-act="seek" data-at="${s.start}" tabindex="-1">${clock(s.start)}</button>` : ''}`
+    + `${r.speakers && s.speaker ? `<span class="spk">${esc(s.speaker)}</span>` : ''}`
+    + `<span class="src" lang="${esc(doc.language)}" dir="auto">${sourceMarkup(s, doc.language)}</span>${translationMarkup(s, doc)}</p>`;
+}
+
 function transcriptMarkup(e) {
   const doc = e.doc, r = prefs.reader;
-  const key = [e.id, docSignature(doc), r.layout, r.timestamps, r.speakers].join('|');
-  if (memo.key === key) return memo;
-  const tr = doc.targetLanguage, provider = doc.translationProvider;
+  // A live job appends source lines or fills translations in order. Keep
+  // the shell stable so focus, scroll and revealed answers survive each batch.
+  const key = [e.id, doc.live?.id || docSignature(doc), doc.language, r.layout, r.timestamps, r.speakers].join('|');
+  if (memo.key === key && (!doc.live || memo.doc === doc)) return memo;
+  const provider = doc.translationProvider;
   const credit = provider === 'google' ? '<a class="credit" href="https://translate.google.com" target="_blank" rel="noopener"><img src="./credits/google-translate/color-regular.png" alt="powered by Google Translate" height="16"></a>' : '';
-  const markup = doc.segments.map((s, i) => {
-    return `<p class="seg" data-i="${i}">${r.timestamps ? `<button type="button" class="ts" data-act="seek" data-at="${s.start}" tabindex="-1">${clock(s.start)}</button>` : ''}`
-      + `${r.speakers && s.speaker ? `<span class="spk">${esc(s.speaker)}</span>` : ''}`
-      + `<span class="src" lang="${esc(doc.language)}" dir="auto">${sourceMarkup(s, doc.language)}</span>`
-      + `${s.translation !== undefined ? `<span class="tr" lang="${esc(tr)}" dir="auto">${words(s.translation, tr, 'tr')}</span>` : ''}</p>`;
-  }).join('') || `<p class="muted center">No transcript lines.</p>`;
-  memo = {key, markup: markup + credit};
+  memo = {key, doc, credit};
   return memo;
+}
+
+function liveStatus(e, job) {
+  const doc = e.doc, live = doc.live;
+  if (!live || !job) return '';
+  const lines = doc.segments.length;
+  const label = live.kind === 'translate' ? `${live.translated} of ${lines} lines translated`
+    : `${lines} ${lines === 1 ? 'line' : 'lines'} · through ${clock(doc.segments.at(-1).end)}${live.translated ? ' · ' + live.translated + ' translated' : ''}`;
+  return html`<div class="reader-live">
+    ${ring(job.progress)}<span role="status">${jobLabel(job)} · ${label}</span>
+    <button type="button" class="btn small ghost" data-act="job-cancel" data-id="${e.id}">Cancel</button>
+  </div>`;
 }
 
 /* ---------- View ---------- */
@@ -84,9 +110,10 @@ function noTranscript(e) {
 function langBar(e) {
   const doc = e.doc, job = activeJob(e.id);
   return html`<div class="lang-bar">
+    ${liveStatus(e, job)}
     <span class="lang-chip">${icon('wave')}${unknown(doc.language) ? 'Original' : languageName(doc.language)}</span>
     ${doc.targetLanguage ? html`<span class="lang-chip is-tr">${icon('translate')}${languageName(doc.targetLanguage)}</span>`
-      : job?.kind === 'translate' ? html`<span class="lang-chip">${ring(job.progress)}${jobLabel(job)}</span>`
+      : doc.live ? '' : job?.kind === 'translate' ? html`<span class="lang-chip">${ring(job.progress)}${jobLabel(job)}</span>`
         : html`<button type="button" class="btn small" data-act="process" data-id="${e.id}" data-kind="translate">${icon('translate')}Translate</button>`}
     <span class="grow"></span>
     <button type="button" class="chip study-chip ${prefs.reader.pauseLines ? 'on' : ''}" data-act="reader-pause-lines" aria-pressed="${String(prefs.reader.pauseLines)}" title="Pause after every line (L)">${icon('lines')}<span>Line by line</span></button>
@@ -151,7 +178,7 @@ function render() {
     study.line = study.heard = null;
   }
   const t = markupOrEmpty(e);
-  return html`<div class="reader layout-${prefs.reader.layout} ${prefs.reader.hideTranslation ? 'veil-tr' : ''}" style="--reader-size:${prefs.reader.size}px">
+  return html`<div class="reader ${e.doc?.live ? 'has-draft' : ''} layout-${prefs.reader.layout} ${prefs.reader.hideTranslation ? 'veil-tr' : ''}" style="--reader-size:${prefs.reader.size}px">
     <header class="reader-top">
       ${iconBtn('down', 'Close player', 'back', {}, 'reader-close')}
       <button type="button" class="reader-title" data-act="episode" data-id="${e.id}"><span class="kicker">${showTitle(e)}</span><span>${e.title}</span></button>
@@ -186,10 +213,28 @@ const transcripts = new WeakMap();
 function mountTranscript() {
   const box = document.querySelector('#transcript');
   if (!box) return;
-  if (transcripts.get(box)?.key !== memo.key) {
-    box.innerHTML = memo.markup;
-    transcripts.set(box, {key: memo.key, rows: box.querySelectorAll('.seg'), active: [], query: '', hits: [], index: 0});
+  let state = transcripts.get(box);
+  const {key, doc, credit} = memo;
+  if (state?.key !== key) {
+    const markup = doc.segments.map((s, i) => lineMarkup(s, i, doc)).join('');
+    box.innerHTML = (markup || '<p class="muted center">No transcript lines.</p>') + credit;
+    state = {key, rows: [...box.querySelectorAll('.seg')], active: [], query: '', hits: [], index: 0, translated: doc.live?.translated || 0};
+    transcripts.set(box, state);
     lastSeg = -1;
+  } else if (doc.live && (state.rows.length < doc.segments.length || state.translated < doc.live.translated)) {
+    const oldLength = state.rows.length;
+    for (let i = state.translated; i < Math.min(oldLength, doc.live.translated); i++) {
+      state.rows[i].insertAdjacentHTML('beforeend', translationMarkup(doc.segments[i], doc));
+    }
+    if (oldLength < doc.segments.length) {
+      const next = doc.segments.slice(oldLength).map((s, i) => lineMarkup(s, oldLength + i, doc)).join('');
+      box.insertAdjacentHTML('beforeend', next);
+      for (let i = oldLength; i < doc.segments.length; i++) state.rows.push(box.children[i]);
+      delete box.dataset.marked;
+    }
+    state.translated = doc.live.translated;
+    state.fields = null;
+    if (state.query) state.query = null;
   }
   updateFind();
   if (ui.jump != null) {
@@ -209,7 +254,7 @@ function updateFind(step = 0) {
   if (changed || step) state.hits[state.index]?.classList.remove('find-current');
   if (changed) {
     state.query = query;
-    state.index = 0;
+    const selected = state.hits[state.index];
     state.hits = [];
     if (!state.fields) box.querySelector('.phrase-target')?.classList.remove('phrase-target');
     // Build once on first search and reuse across keystrokes and position saves.
@@ -220,6 +265,7 @@ function updateFind(step = 0) {
       if (hidden !== row.hidden) row.hidden = hidden;
       if (query && !hidden) state.hits.push(row);
     });
+    state.index = Math.max(0, state.hits.indexOf(selected));
     lastSeg = -1;
   }
   const count = state.hits.length;
@@ -465,7 +511,7 @@ const claritySheet = () => {
 const chaptersSheet = () => html`${closeBtn}<h2 class="sheet-title">${icon('chapters')}Chapters</h2>
   ${ui.chapters === null ? html`<p>${ring(null)}</p>` : ui.chapters.length ? html`<ol class="chapter-list">${ui.chapters.map(c => html`<li><button type="button" class="link" data-act="seek" data-at="${c.start}" data-close="1"><span>${clock(c.start)}</span>${c.title || 'Chapter'}</button></li>`)}</ol>` : html`<p class="muted">No chapters for this episode.</p>`}`;
 const moreSheet = () => {
-  const e = current();
+  const e = savedEpisode();
   return html`${closeBtn}<h2 class="sheet-title">${e.title}</h2><div class="menu">
     <button type="button" data-act="episode" data-id="${e.id}">${icon('info')}Episode details</button>
     <button type="button" data-act="sheet-share" data-id="${e.id}">${icon('share')}Share</button>
@@ -505,7 +551,7 @@ on('click', {
   'reader-pip': () => pictureInPicture(),
   'reader-fullscreen': () => media.requestFullscreen(),
   async 'reader-next'() { if (!await next()) toast('Queue is empty'); },
-  'reader-export': el => { const e = current(), f = el.dataset.format; downloadBlob(new Blob([exportTranscript(e.doc, f)], {type: f === 'json' ? 'application/json' : 'text/plain;charset=utf-8'}), `${e.title}.${f === 'text' ? 'txt' : f}`); closeSheet(); },
+  'reader-export': el => { const e = savedEpisode(), f = el.dataset.format; downloadBlob(new Blob([exportTranscript(e.doc, f)], {type: f === 'json' ? 'application/json' : 'text/plain;charset=utf-8'}), `${e.title}.${f === 'text' ? 'txt' : f}`); closeSheet(); },
   async 'reader-import'(el) { const [file] = await pickFiles({accept: '.json,.srt,.vtt'}); if (!file) return; await library.importTranscript(file, el.dataset.id); closeSheet(); toast('Transcript added'); },
   'lookup-close': () => closeLookup(),
   async 'lookup-save'() {
@@ -548,5 +594,5 @@ export default {
     lastSeg = -1;
     study.line = study.heard = null;
   },
-  leave() { ui.search = false; ui.q = ''; if (ui.lookup) { ui.lookup.resume = false; closeLookup(); } },
+  leave() { memo = {key: ''}; ui.search = false; ui.q = ''; if (ui.lookup) { ui.lookup.resume = false; closeLookup(); } },
 };

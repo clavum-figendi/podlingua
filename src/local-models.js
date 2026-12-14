@@ -75,6 +75,8 @@ export const LOCAL_MODELS = [
   whisper('Xenova/whisper-base', 'Whisper Base', 'More accurate · more memory'),
   whisper('onnx-community/whisper-small', 'Whisper Small', 'Clearly better on accents and noise · ~250–490 MB'),
   whisper('Xenova/whisper-medium', 'Whisper Medium', 'Multilingual · high memory use · GPU recommended', WHISPER_LARGE_GPU),
+  {...whisper('onnx-community/distil-small.en', 'Distil-Whisper Small.en', 'English only · compact 166M parameter model'),
+    languages: ['en'], upstream: 'https://huggingface.co/distil-whisper/distil-small.en'},
   ...['Tiny', 'Base', 'Small'].map(size => ({
     ...whisper(`Xenova/whisper-${size.toLowerCase()}.en`, `Whisper ${size}.en`, 'English only · skips language detection'),
     languages: ['en'],

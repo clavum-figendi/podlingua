@@ -1,3 +1,4 @@
+import {relayOrigins, relayLabel, parseRelays, saveRelays, RELAY_ORIGIN} from '../relay-pool.js';
 import {html, on, bytes, pickFiles, downloadBlob} from '../ui/dom.js';
 import {icon} from '../ui/icons.js';
 import {segmented, toggle, iconBtn, ring} from '../ui/parts.js';
@@ -104,7 +105,7 @@ function render() {
       <div class="set-row">${icon('forward')}<span class="grow">Skip forward</span><select data-change="set-number" data-key="skipForward" aria-label="Skip forward seconds">${[10, 15, 30, 45, 60, 90].map(v => html`<option value="${v}" ${(st.skipForward ?? 30) === v ? 'selected' : ''}>${v} s</option>`)}</select></div>
       ${toggle('set-flag-followQueue', st.followQueue !== false, 'Play the queue continuously')}
       ${toggle('set-flag-rememberPosition', st.rememberPosition !== false, 'Resume where I left off')}
-      ${toggle('set-flag-relayFallback', st.relayFallback === true, 'Use the Podlingua relay for blocked podcasts', 'Many podcast servers block browsers. Only the feed or audio address passes through Podlingua’s Cloudflare relay (never keys, private feeds or your library); nothing is stored.')}
+      ${toggle('set-flag-relayFallback', st.relayFallback === true, 'Use the Podlingua relay for blocked podcasts', `Blocked public feed and audio addresses can go to ${relayLabel()}. Configure servers in Advanced.`)}
     </section>
 
     <section class="card-group">
@@ -142,6 +143,15 @@ function render() {
           ${field('Sort by', html`<select data-change="queue-sort">${QUEUE_SORTS.map(v => html`<option value="${v}" ${(st.queueSort || 'newest') === v ? 'selected' : ''}>${v}</option>`)}</select>`)}
           ${field('Add new items', html`<select data-change="queue-position">${ENQUEUE_POSITIONS.map(v => html`<option value="${v}" ${(st.enqueuePosition || 'back') === v ? 'selected' : ''}>${v.replace('-', ' ')}</option>`)}</select>`)}
         </div>`)}
+      ${group('cloud', 'Podcast relays', html`
+        <p class="fineprint">Active servers · ${relayLabel()}</p>
+        ${field('Trusted relay addresses', html`<textarea rows="3" id="relay-origins" data-input="relay-edit" spellcheck="false" placeholder="${RELAY_ORIGIN}">${ui.relayEdit ?? relayOrigins().join('\n')}</textarea>`,
+          'One origin per line, up to four. Requests rotate across these servers and may try another if one is busy or offline. Each can read the requested podcast address and content. AI services are separate.')}
+        <div class="action-row">
+          <button class="btn primary" type="button" data-act="relay-save">Apply servers</button>
+          <button class="btn ghost" type="button" data-act="relay-reset">Use default</button>
+        </div>
+        <a class="link" href="https://github.com/clavum-figendi/podlingua/blob/main/server/README.md" target="_blank" rel="noopener">Run a Node or Deno relay</a>`)}
       ${group('discover', 'Directories & network', html`
         <div class="grid-2">${field('Chart country', html`<input value="${st.country || ''}" placeholder="${(navigator.language.split('-')[1] || 'US').toUpperCase()}" maxlength="2" data-change="set-country">`)}</div>
         ${field('Podcast Index key', html`<input type="password" autocomplete="off" value="${indexKeys.apiKey}" data-input="index-key" data-key="apiKey">`)}
@@ -206,6 +216,7 @@ on('change', {
   'auth-consent': el => { ui.auth.consent = el.checked; },
 });
 on('input', {
+  'relay-edit': el => { ui.relayEdit = el.value; },
   'set-key': el => setKey(el.dataset.kind, el.value),
   'index-key': el => { indexKeys[el.dataset.key] = el.value; },
   'sync-field': el => { ui.sync[el.dataset.key] = el.value; ui.sync.preview = null; },
@@ -213,6 +224,13 @@ on('input', {
   'feedfile-url': el => { ui.feedFileUrl = el.value; },
 });
 on('click', {
+  'relay-save': async () => {
+    const origins = parseRelays(document.querySelector('#relay-origins').value);
+    if (!origins.length) throw new Error('Enter a relay address or choose Use default.');
+    if (!await ask('Trust these podcast relays?', {detail: 'When using the relay, public podcast URLs and content can pass through ' + origins.join(', '), confirm:'Apply servers'})) return;
+    saveRelays(origins.join('\n')); ui.relayEdit = null; rerender(); toast('Podcast servers updated');
+  },
+  'relay-reset': () => { saveRelays(''); ui.relayEdit = null; rerender(); toast('Using the default podcast relay'); },
   'offline-enable': async () => { await enableOffline(); toast('Podlingua now works offline'); },
   'app-install': () => install(),
   'backup-export': async () => { toast('Preparing backup…'); downloadBlob(await library.backupBlob(ui.backupAudio), `podlingua-backup-${new Date().toISOString().slice(0, 10)}.zip`); noteBackup(); },

@@ -16,7 +16,7 @@ window.addEventListener('podlingua:relay-enabled', () => { if (state.error) fetc
 async function fetchPreview(url) {
   const serial = ++state.serial;
   Object.assign(state, {url, feed: null, error: '', code: '', loading: true});
-  try { const feed = await library.previewFeed(url); if (serial === state.serial) state.feed = feed; }
+  try { const feed = await library.previewFeed(url); if (serial === state.serial) Object.assign(state, {feed, fetched: Date.now()}); }
   catch (error) { if (serial === state.serial) { state.error = error.message; state.code = error.code || ''; } }
   finally { if (serial === state.serial) { state.loading = false; rerender(); } }
 }
@@ -28,7 +28,7 @@ function render(url) {
   if (state.error) return html`<div class="page">${back}<div class="callout error">${icon('alert')}<span class="grow">${state.error}</span>${relayOffer(state.code)}<button type="button" class="btn small" data-act="preview-retry">${icon('refresh')}Retry</button></div></div>`;
   const f = state.feed;
   return html`<div class="page">${back}
-    ${showHeader(f, html`<button type="button" class="btn primary" data-act="subscribe" data-url="${url}">${icon('plus')}Follow</button>`)}
+    ${showHeader(f, html`<button type="button" class="btn primary" data-act="preview-follow" data-url="${url}">${icon('plus')}Follow</button>`)}
     ${f.episodes.length ? html`<div class="list-eps">${f.episodes.slice(0, 60).map((e, i) => html`<article class="ep" data-key="${e.id}">
       <button type="button" class="ep-play" data-act="preview-play" data-index="${i}" aria-label="Play ${e.title}">${cover(e.image || f.image, f.title, 'sm')}<span class="ep-play-glyph">${icon('play')}</span></button>
       <div class="ep-main static"><span class="ep-kicker"><span>${shortDate(e.published)}</span></span><span class="ep-title">${e.title}</span><span class="ep-meta">${duration(e.duration)}</span></div>
@@ -36,14 +36,22 @@ function render(url) {
   </div>`;
 }
 
+// Reuse the exact parsed feed on immediate Follow. Explicit refreshes always
+// fetch, and callbacks from the player stay bound to the episode's own show.
+function follow({url, feed, fetched}) {
+  return library.subscribe(url, Date.now() - fetched < 60000 ? feed : undefined);
+}
+
 on('click', {
+  'preview-follow': () => follow(state),
   'preview-retry': () => fetchPreview(state.url),
   async 'preview-play'(el) {
     const e = state.feed?.episodes[Number(el.dataset.index)];
     if (!e) return;
+    const preview = {...state};
     await library.keepEpisode(e);
     await load(e.id, {play: true});
-    toast('Saved to your library', {action: {label: 'Follow show', run: () => library.subscribe(state.url)}});
+    toast('Saved to your library', {action: {label: 'Follow show', run: () => follow(preview)}});
   },
 });
 

@@ -1,3 +1,4 @@
+import {previewDocument, startLiveTranslation} from './live.js';
 import {transcribe, translate} from '../engines.js';
 import {normalizeDocument} from '../core.js';
 import {getEpisode, saveEpisode} from '../storage.js';
@@ -73,9 +74,12 @@ function describe(p) {
 }
 
 async function execute(job, signal) {
-  const update = p => { Object.assign(job, describe(p)); emit(); };
+  const update = p => {
+    const change = describe(p);
+    if (Object.keys(change).some(key => job[key] !== change[key])) { Object.assign(job, change); emit(); }
+  };
   if (job.kind === 'download') {
-    await download(job.episodeId, {signal, retry: job.config?.retry, onProgress: p => { job.progress = Number.isFinite(p.progress) ? Math.round(p.progress) : null; job.message = `${(p.loaded / 1048576).toFixed(1)} MB`; emit(); }});
+    await download(job.episodeId, {signal, retry: job.config?.retry, onProgress: p => { update({status: p.status || `${(p.loaded / 1048576).toFixed(1)} MB`, progress:p.progress}); }});
     return;
   }
   if (job.kind === 'publisher') { await publisherTranscript(job.episodeId); return; }
@@ -85,10 +89,35 @@ async function execute(job, signal) {
   let doc;
   if (job.kind === 'asr') {
     if (!episode.audio) throw new Error('Get the audio before transcribing.');
-    doc = await transcribe(episode.audio, job.config, {signal, onProgress: update, resume: job.resume, onCheckpoint: checkpoint => { job.resume = checkpoint; }});
+    const next = jobs.find(j => j.chain === job.chain && j.kind === 'translate' && j.status === 'queued');
+    let partial = [], target;
+    function show(source, translations, language) {
+      partial = translations;
+      target = language;
+      job.preview = previewDocument(job, source, partial, target, 'local');
+      emit();
+    }
+    const live = startLiveTranslation(next?.config, show);
+    try {
+      doc = await transcribe(episode.audio, job.config, {signal, onProgress: update, resume: job.resume, onCheckpoint(checkpoint) {
+        job.resume = checkpoint;
+        if (!checkpoint.segments.length || signal.aborted) return;
+        const source = {language: checkpoint.language || 'unknown', provider: job.config.provider, segments: checkpoint.segments};
+        show(source, partial, target);
+        live?.push(source);
+      }});
+    } finally {
+      const prefix = live?.stop();
+      if (prefix && !signal.aborted && doc) next.early = prefix;
+    }
   } else {
     if (!episode.doc) throw new Error('Create a transcript first.');
-    doc = await translate(episode.doc, job.config, {signal, onProgress: update, resume: job.resume, onCheckpoint: checkpoint => { job.resume = checkpoint; }});
+    const {target, provider} = job.config;
+    doc = await translate(episode.doc, job.config, {signal, onProgress: update, resume: job.resume, early: job.early, onCheckpoint(checkpoint) {
+      job.resume = checkpoint;
+      job.preview = previewDocument(job, episode.doc, checkpoint.translations, target, provider);
+      emit();
+    }});
   }
   signal.throwIfAborted();
   const latest = await getEpisode(job.episodeId);
@@ -107,6 +136,7 @@ async function pump() {
   try {
     await execute(job, controller.signal);
     job.status = 'done';
+    delete job.resume;
     if (job.kind === 'asr' || job.kind === 'translate') ensurePersistent();
   } catch (error) {
     job.status = controller.signal.aborted ? 'cancelled' : 'error';
@@ -115,6 +145,8 @@ async function pump() {
     for (const j of jobs) if (j.chain === job.chain && j.status === 'queued') j.status = 'cancelled';
     if (error.code === 'MEDIA_NETWORK_BLOCKED') blockedHandler(job.episodeId);
   } finally {
+    delete job.preview;
+    delete job.early;
     running = null;
     emit();
     pump();

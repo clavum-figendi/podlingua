@@ -122,7 +122,7 @@ export const providerExtras = [
 ];
 
 /** Every model the inference worker accepts, from the shared registry; sizes are deliberately not invented. */
-const UPSTREAM_CARDS = {whisper: () => docs.whisper, m2m: () => docs.m2m, nllb: () => source('Meta NLLB-200 distilled 600M model card', 'https://huggingface.co/facebook/nllb-200-distilled-600M'),
+const UPSTREAM_CARDS = {whisper: model => model.upstream ? source('Distil-Whisper model card', model.upstream) : docs.whisper, m2m: () => docs.m2m, nllb: () => source('Meta NLLB-200 distilled 600M model card', 'https://huggingface.co/facebook/nllb-200-distilled-600M'),
   opus: model => source('Upstream directional OPUS model card', `https://huggingface.co/Helsinki-NLP/${model.id.split('/')[1]}`), cohere: () => source('earshot: the reference browser implementation these graphs come from', 'https://github.com/rjwittams/earshot')};
 export const localModels = LOCAL_MODELS.map(model => ({
   id: model.id, kind: model.kind, name: model.name, upstreamLicense: model.license,

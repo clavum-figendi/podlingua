@@ -48,3 +48,13 @@ test('fallback preserves cancellation, media validation and the user download bu
   }}), {name:'AbortError'});
   assert.equal(calls, 1);
 });
+
+test('automatic GAG584 recovery skips relay traffic when the publisher CDN works', async () => {
+  const calls = [];
+  const audio = await fetchRelayAudio(gag,{consent:true,preferDirect:true,fetchFn:async url => {
+    calls.push(new URL(url).hostname);
+    return new Response('ID3',{headers:{'content-type':'audio/mpeg'}});
+  }});
+  assert.equal(await audio.text(),'ID3');
+  assert.deepEqual(calls,['adswizz.podigee-cdn.net']);
+});
