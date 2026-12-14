@@ -1,5 +1,13 @@
 # Restricted audio relay
 
+## Worker source update (cf-4)
+
+The Worker requires a separate deployment. Publishing GitHub Pages only updates the browser client. After uploading cf-4, check that `/health` reports `cf-4` and both routes. Keep the existing limiter bindings.
+
+- A rejected redirect downstream of Podigee may include an optional `alternate` in the 502 JSON. Both ends require the exact Podigee host, the same numeric episode ID in the feed URL, path and query, and a public MP3 path. Only collection, episode, source and version parameters remain. The browser tries it once, without credentials or redirects and within the original byte limit. The cf-3 fallback for GAG584 matches the exact public feed enclosure.
+- Audio may stream without a declared length. The Worker counts actual bytes, aborts above 200 MiB, and rejects empty and truncated bodies. Errors distinguish media size, format, upstream status, and redirect failures.
+- The client keeps rate limits, network failures and unsupported links distinct. Automatic relay fallback skips configured proxies, session-authenticated URLs and token-like query parameters.
+
 ## Current deployment: Cloudflare Workers (cf-3, deployed 2026-12-07)
 
 Source: `cloudflare-relay.mjs`. Endpoint origin: `https://podlingua-audio.clavum-figendi.workers.dev`. This runs in the dedicated Podlingua account (Workers Free), not a personal server. The frontend remains on GitHub Pages.
@@ -13,7 +21,7 @@ cf-3 changes against cf-2:
 
 Live checks after deploy, from the real Pages origin and a plain client: Buzzsprout and NPR feeds via `/text`, a Buzzsprout MP3 via `/fetch` (200, `audio/mpeg`, real `ID3` frames, streamed), the full NPR redirect chain (swap.fm → byspotify → podtrac → simplecastaudio), foreign `Origin` 403, preflight 204, `GET` 405, tokenized URL and private address 400, non-allowlisted audio host 400.
 
-Deploy: upload the module as `worker.mjs` with `cloudflare-metadata.json` via the Workers multipart API (same Worker name, so the URL is unchanged). The metadata now binds **two** rate limiters: `RATE_LIMITER` (audio, 6 requests per IP per 60 s) and `TEXT_RATE_LIMITER` (feeds/transcripts, 30 per IP per 60 s, namespace `1002`). `/text` fails closed (HTTP 503) when its limiter binding is missing. Check `GET /health`: it must report `"version":"cf-3"` and both routes.
+Original cf-3 deployment: upload the module as `worker.mjs` with `cloudflare-metadata.json` via the Workers multipart API (same Worker name, so the URL is unchanged). The metadata now binds **two** rate limiters: `RATE_LIMITER` (audio, 6 requests per IP per 60 s) and `TEXT_RATE_LIMITER` (feeds/transcripts, 30 per IP per 60 s, namespace `1002`). `/text` fails closed (HTTP 503) when its limiter binding is missing. Check `GET /health`: it must report `"version":"cf-3"` and both routes.
 
 - `POST /fetch {url}` — audio. Host must equal or be a subdomain of an entry in `AUDIO_HOSTS` (major podcast CDNs such as Libsyn, Megaphone, Simplecast, Buzzsprout, Spreaker, Acast, Podbean, Anchor/Spotify, Art19, Omny, Captivate, Transistor, Ausha, Audioboom, Blubrry, SoundCloud; measurement redirectors such as Podtrac, pdst.fm, Chartable, Podscribe, Claritas, ART19 tracking; and public broadcasters). Every redirect hop is revalidated against the same list. HTTPS on port 443 only, no IP literals or local names, `audio/*` or `video/mp4`, declared `Content-Length` ≤ 200 MiB, streamed byte counting, 240-second deadline.
 - `POST /text {url}` — a feed, transcript or chapters file from **any** public HTTPS host. Query parameters that look like secrets (`token`, `key`, `auth`, `secret`, `password`, `signature`, `sig`) are refused so private subscriptions never transit the relay; IP literals, `localhost` and single-label/`.local`/`.internal`/`.lan` names are refused; redirects are revalidated. The body is buffered (≤ 32 MiB) and accepted only if it sniffs as XML (RSS/Atom/RDF/OPML), JSON, WebVTT or SRT — HTML and anything else get `502 text_unavailable_text_format`, oversize `502 text_unavailable_text_size`. 30-second deadline.

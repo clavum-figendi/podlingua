@@ -1,3 +1,4 @@
+import {executeInference} from "../src/inference-worker.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as e from '../src/engines.js';
@@ -46,4 +47,55 @@ test('small OPUS local models validate the language pair before any download',as
  await assert.rejects(executeInference({task:'translate',model:'Xenova/opus-mt-en-fr',texts:['Hello world.'],source:'de',target:'fr'},{pipelineFactory:factory}),/pair/i);
  assert.equal(downloaded,false);
  assert.deepEqual(await executeInference({task:'translate',model:'Xenova/opus-mt-en-fr',texts:['Hello world.'],source:'en',target:'fr'},{pipelineFactory:factory}),['Bonjour le monde.']);
+});
+
+test('English-only Whisper skips detection and multilingual task tokens, rejects mismatched speech', async () => {
+  for (const size of ['tiny', 'base', 'small']) {
+    const model = 'Xenova/whisper-' + size + '.en', pcm = new Float32Array(16000);
+    let loads = 0;
+    const pipelineFactory = async () => {
+      loads++;
+      return async (_, options) => { assert.deepEqual(options, {return_timestamps:true}); return {text:'Hello'}; };
+    };
+    const run = (task, source) => executeInference({model, task, pcm, source}, {pipelineFactory});
+    await assert.rejects(run('asr', 'de'), /English|en\)/);
+    assert.deepEqual(await run('detect', 'auto'), {scores:{en:1}});
+    assert.equal(loads, 0);
+    assert.equal((await run('asr', 'en-US')).text, 'Hello');
+    assert.equal(loads, 1);
+  }
+});
+
+test('OPUS group models pick the correct tokenizer prefix and validate direction before loading', async () => {
+  const {localModelFor} = await import('../src/local-models.js');
+  for (const [from, to, group, prefix] of [
+    ['en','pt-BR','en-ROMANCE','>>pt_BR<< '], ['en','pt-PT','en-ROMANCE','>>pt_PT<< '],
+    ['ca','en','ROMANCE-en',''], ['en','pl','en-mul','>>pol<< '], ['he','en','mul-en',''],
+  ]) {
+    const model = 'Xenova/opus-mt-' + group;
+    assert.equal(localModelFor(from,to), model);
+    let calls = 0;
+    const pipelineFactory = async () => { calls++; return async text => [{translation_text:text}]; };
+    const run = (source, target) => executeInference({task:'translate', model, source, target, texts:['Hello']}, {pipelineFactory});
+    await assert.rejects(run(to, from), /language pair/);
+    assert.equal(calls, 0);
+    assert.deepEqual(await run(from, to), [prefix + 'Hello']);
+  }
+  assert.equal(localModelFor('de','en'), 'Xenova/opus-mt-de-en');
+  assert.equal(localModelFor('en','ko'), 'Xenova/m2m100_418M');
+});
+
+test('Marian target is one vocabulary id, never text for the sentence tokenizer', async () => {
+  const tokenizer = {
+    convert_tokens_to_ids: tag => tag === '>>pt_BR<<' ? 731 : undefined,
+    encode: text => { assert.equal(text, 'Good morning'); return [14, 23, 0]; },
+    batch_decode: () => ['Bom dia'],
+  };
+  const model = {generate: async ({input_ids, attention_mask}) => {
+    assert.deepEqual([...input_ids.data], [731n, 14n, 23n, 0n]);
+    assert.deepEqual([...attention_mask.data], [1n, 1n, 1n, 1n]);
+    assert.deepEqual(input_ids.dims, [1, 4]);
+  }};
+  const job = {task:'translate', model:'Xenova/opus-mt-en-ROMANCE', source:'en', target:'pt-BR', texts:['Good morning']};
+  assert.deepEqual(await executeInference(job, {pipelineFactory: async () => ({model, tokenizer})}), ['Bom dia']);
 });

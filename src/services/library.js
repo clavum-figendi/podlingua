@@ -91,10 +91,14 @@ export async function download(id, {signal, onProgress, retry = false} = {}) {
 }
 export async function removeDownload(id) { put(await dropAudio(id)); }
 
-export async function attachAudio(id, file) {
+export async function attachAudio(id, file, {expectedURL} = {}) {
   if (!/^(audio|video)\//.test(file.type) && !/\.(mp3|m4a|m4b|wav|ogg|opus|flac|aac|mp4|webm)$/i.test(file.name)) throw new Error('Choose an audio or video file.');
   if (!file.size || file.size > 512 * 1024 * 1024) throw new Error('Choose a recording smaller than 512 MB.');
-  const saved = await patch(id, {audio: file, downloadedAt: Date.now(), mediaType: file.type || 'audio/mpeg'});
+  const saved = await patch(id, current => {
+    if (expectedURL && current.audioUrl !== expectedURL) throw new Error('The recording changed during download. Open the episode again.');
+    if (expectedURL && current.audio) return null;
+    return {audio: file, downloadedAt: Date.now(), mediaType: file.type || 'audio/mpeg'};
+  });
   blocked.delete(id);
   return saved;
 }

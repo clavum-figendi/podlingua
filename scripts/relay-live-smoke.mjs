@@ -1,21 +1,52 @@
+// Opt-in live download of GAG584 (~80 MB). No transcription, translation or paid requests.
+// Run against Pages. --replay-502 reproduces the cf-3 error, leaving publisher audio live.
 import {chromium} from '@playwright/test';
-// Real public Cloudflare path with normal DNS, TLS and browser security.
-const browser=await chromium.launch();
-const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(90000);
-try{
- await page.goto(process.env.SMOKE_URL||'https://clavum-figendi.github.io/podlingua/');
- await page.getByRole('button',{name:'Discover',exact:true}).click();
- await page.getByLabel('Feed URL',{exact:true}).fill('https://geschichten-aus-der-geschichte.podigee.io/feed/mp3');
- await page.getByRole('button',{name:'Subscribe by URL',exact:true}).click();
- await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Subscribed'));
- await page.getByRole('button',{name:'All episodes',exact:true}).click();await page.locator('#pc-search').fill('GAG581');
- await page.locator('.pc-episode').getByRole('button',{name:'Download',exact:true}).click();await page.locator('#audio-recovery').waitFor();
- await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/home/hermes/.hermes/cache/scratch/podlingua-relay-mobile.png'});
- await page.getByRole('button',{name:'Use relay and get audio',exact:true}).click();
- await page.waitForFunction(()=>!document.querySelector('#audio-recovery').open||/could not|couldn.t|allowance|permission|failed/i.test(document.querySelector('#audio-recovery-status').textContent),null,{timeout:250000});
- if(await page.locator('#audio-recovery').evaluate(d=>d.open))throw new Error(await page.locator('#audio-recovery-status').innerText());
- await page.locator('#study-action-dialog').waitFor();await page.waitForFunction(()=>document.querySelector('#audio').duration>3000);
- console.log(JSON.stringify({title:await page.locator('#episode-title').innerText(),duration:await page.locator('#audio').evaluate(v=>v.duration),guide:await page.locator('#study-availability').innerText(),downloadConsent:await page.locator('#download-consent').isChecked(),cloudConsent:await page.locator('#cloud-consent').isChecked(),serverless:true}));
- await page.getByRole('button',{name:'Close study guide'}).click();await page.locator('#design-play').click();await page.waitForFunction(()=>document.querySelector('#audio').currentTime>0.5);
- console.log('REAL PUBLISHER AUDIO PLAYBACK PASSED');
-}finally{await browser.close();}
+import assert from 'node:assert/strict';
+
+const browser = await chromium.launch({executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined});
+const replay = process.argv.includes('--replay-502');
+const feed = 'https://geschichten-aus-der-geschichte.podigee.io/feed/mp3';
+const endpoint = 'https://podlingua-audio.clavum-figendi.workers.dev/fetch';
+try {
+  const page = await browser.newPage({viewport:{width:390,height:844}});
+  page.setDefaultTimeout(90000);
+  const statuses = [];
+  let direct = false;
+  page.on('response', response => {
+    if (response.url() === endpoint && response.request().method() === 'POST') statuses.push(response.status());
+    if (new URL(response.url()).hostname === 'adswizz.podigee-cdn.net' && response.status() === 200) direct = true;
+  });
+  if (replay) await page.route(endpoint, route => route.fulfill({
+    status:502, headers:{'Access-Control-Allow-Origin':'*'}, json:{error:'audio_unavailable_url'},
+  }));
+  await page.goto((process.env.SMOKE_URL || 'https://clavum-figendi.github.io/podlingua/') + '#/discover');
+  await page.fill('#discover-q', feed);
+  await page.keyboard.press('Enter');
+  const enable = page.locator('[data-act="relay-enable"]');
+  const episode = page.locator('.ep-main', {hasText:'GAG584: Wunderbücher'}).first();
+  await enable.or(episode).first().waitFor();
+  if (await enable.isVisible()) await enable.click();
+  await episode.click();
+  await page.locator('#sheet [data-act="sheet-download"]').click();
+  const manual = page.locator('#sheet [data-act="relay-start"]');
+  const saved = page.locator('#sheet [data-act="sheet-undownload"]');
+  await manual.or(saved).first().waitFor({timeout:260000});
+  if (await manual.isVisible()) {
+    await manual.click();
+    await page.locator('#sheet [data-act="flow-start"]').waitFor({timeout:260000});
+  }
+  assert.ok(statuses.length, 'Expected a relay request');
+  if (replay) assert.ok(statuses.includes(502) && direct, 'Expected recovery via Podigee');
+  await page.reload();
+  await page.goto(new URL('#/library/saved', page.url()).href);
+  const row = page.locator('.ep-main', {hasText:'GAG584: Wunderbücher'}).first();
+  await row.waitFor();
+  await page.locator('.ep', {hasText:'GAG584: Wunderbücher'}).first().locator('.ep-play').click();
+  await page.waitForFunction(() => {
+    const media = document.querySelector('#media');
+    return media.currentSrc.startsWith('blob:') && media.currentTime > 0 && media.duration > 3600;
+  });
+  console.log({episode:'GAG584', replay, statuses, direct, duration:await page.locator('#media').evaluate(el => el.duration)});
+} finally {
+  await browser.close();
+}

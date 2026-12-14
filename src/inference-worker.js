@@ -1,5 +1,5 @@
 // A dedicated worker keeps inference off the UI thread; terminate it to cancel.
-import {LOCAL_MODEL_BY_ID, nllbCode, opusPrefix} from './local-models.js';
+import {LOCAL_MODEL_BY_ID, nllbCode, opusPrefix, supportsOpus} from './local-models.js';
 let cached;
 const nativeFetch=globalThis.fetch?.bind(globalThis);
 const WASM={device:'wasm',dtype:'q8'};
@@ -34,11 +34,13 @@ export async function executeInference(job, options = {}) {
   if (spec?.kind !== (asr ? 'asr' : 'translation')) throw new Error('Unsupported local model');
   if (!preparing && !asr && (!job.source || job.source === 'auto')) throw new Error('Local translation requires an explicit source language.');
   const source=job.source?.toLowerCase().split('-')[0],target=job.target?.toLowerCase().split('-')[0];
-  if(!preparing && spec.pair && (source!==spec.pair[0]||target!==spec.pair[1]))throw new Error('Selected OPUS model does not support this language pair. Choose its matching direction or M2M100.');
+  if(!preparing && spec.runner==='opus' && !supportsOpus(spec,source,target))throw new Error('Selected OPUS model does not support this language pair. Choose its matching direction or M2M100.');
   if(!preparing && spec.runner==='nllb' && !(nllbCode(job.source)&&nllbCode(job.target)))throw new Error('NLLB-200 is not set up for this language pair in Podlingua. Choose M2M100.');
-  if(!preparing && asr && spec.languages && source && source!=='auto' && !spec.languages.includes(source))throw new Error(`${spec.name} does not support this spoken language (it covers ${spec.languages.join(', ')}). Choose a Whisper model.`);
+  if(!preparing && asr && spec.languages && source && source!=='auto' && !spec.languages.includes(source))throw new Error(`${spec.name} does not support this spoken language (it covers ${spec.languages.join(', ')}). Choose a multilingual Whisper model.`);
   if (!preparing && asr && (!(job.pcm instanceof Float32Array) || !job.pcm.length || job.pcm.length > 30*16000)) throw new Error('Invalid local audio chunk');
   if (!preparing && !asr && (!Array.isArray(job.texts) || job.texts.length > 8 || job.texts.some(t=>typeof t !== 'string' || t.length > 4000))) throw new Error('Invalid translation batch');
+  const monolingual = spec.languages?.length === 1;
+  if (detect && monolingual) return {scores: {[spec.languages[0]]: 1}};
   if(spec.runner==='cohere'){
     const factory=options.cohereFactory ?? cohereRuntime;
     if(!cached || cached.model!==job.model || cached.factory!==factory){await cached?.pipe?.dispose?.();cached=undefined;const pipe=await factory(job,onProgress);cached={model:job.model,factory,device:pipe.device,pipe};}
@@ -74,9 +76,33 @@ export async function executeInference(job, options = {}) {
   if(preparing)return {ready:true,model:job.model,device:cached.device};
   const run = async fn => { try { return await fn(cached.pipe); } catch (error) { if (cached.device !== 'webgpu') throw error; await load([WASM]); return fn(cached.pipe); } };
   if (detect) return run(pipe => detectLanguage(pipe, job.pcm, logitsTools));
-  if (asr) return run(pipe => pipe(job.pcm, {return_timestamps:true,task:'transcribe',...(job.source && job.source !== 'auto' ? {language:job.source} : {})}));
+  if (asr) {
+    // English-only Whisper has no language or task tokens.
+    const options = monolingual ? {} : {task:'transcribe', ...(source && source !== 'auto' ? {language:source} : {})};
+    return run(pipe => pipe(job.pcm, {return_timestamps:true, ...options}));
+  }
   const languages=spec.runner==='opus'?{}:spec.runner==='nllb'?{src_lang:nllbCode(job.source),tgt_lang:nllbCode(job.target)}:{src_lang:source,tgt_lang:target};
   const prefix=spec.runner==='opus'?opusPrefix(job.model,job.target):'';
+  // Transformers.js 4 can split a Marian language tag into ordinary text
+  // pieces. Put the actual vocabulary ID before the source token IDs instead.
+  if (prefix && cached.pipe.tokenizer) {
+    const {tokenizer, model} = cached.pipe;
+    const token = tokenizer.convert_tokens_to_ids(prefix.trim());
+    if (!Number.isInteger(token) || token === tokenizer.unk_token_id) throw new Error('Missing OPUS target language token. Choose a different translation model.');
+    const {Tensor} = await import('@huggingface/transformers');
+    const translations = [];
+    for (const text of job.texts) {
+      const ids = [token, ...tokenizer.encode(text)];
+      if (ids.length > 512) throw new Error('This line exceeds the OPUS model limit. Split it into shorter lines.');
+      const input_ids = new Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]);
+      const attention_mask = new Tensor('int64', new BigInt64Array(ids.length).fill(1n), [1, ids.length]);
+      const output = await model.generate({input_ids, attention_mask, max_new_tokens: 512});
+      const translated = tokenizer.batch_decode(output, {skip_special_tokens: true})[0];
+      if (typeof translated !== 'string' || /^>>[a-z_]+<</i.test(translated)) throw new Error('Invalid OPUS translation. Try a different translation model.');
+      translations.push(translated);
+    }
+    return translations;
+  }
   const result = [];
   for(const text of job.texts){
     const item=await cached.pipe(prefix+text, {...languages,max_new_tokens:512});

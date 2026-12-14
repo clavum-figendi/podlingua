@@ -5,15 +5,15 @@ import {openSheet, refreshSheet, closeSheet, toast, ask} from '../ui/feedback.js
 import {store, feedOf, coverOf, showTitle, inQueue} from '../services/store.js';
 import * as library from '../services/library.js';
 import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel, resumable} from '../services/jobs.js';
-import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, allowCloud, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
+import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, allowCloud, AUTO_MODEL, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
 import {startOpenRouterSignIn} from '../services/openrouter-auth.js';
-import {LOCAL_MODELS, LOCAL_MODEL_BY_ID} from '../local-models.js';
+import {LOCAL_MODELS, LOCAL_MODEL_BY_ID, supportsOpus, nllbCode} from '../local-models.js';
 import {loadPuter, signInPuter, signOutPuter, puterSignedIn, puterLoaded} from '../puter-client.js';
 import {prewarmBuiltinTranslator, unknownLanguage, textDetectionAvailable} from '../browser-ai.js';
 import {player, media, load, removeBookmark} from '../services/player.js';
 import {episodeShare} from '../episode-sharing.js';
 import {fetchRelayAudio, supportsAudioRelay, AUDIO_RELAY_ENDPOINT} from '../audio-relay-client.js';
-import {needsDeepLRelay} from '../engines.js';
+import {BUILTIN_MODEL, needsDeepLRelay} from '../engines.js';
 import {providerModelControls, modelReady} from './provider-controls.js';
 
 const close = html`<button type="button" class="icon-btn sheet-close" data-act="sheet-close" aria-label="Close">${icon('close')}</button>`;
@@ -115,6 +115,24 @@ function preloadPuter() {
 }
 /** True when the chosen on-device speech model has a fixed language list that lacks the selected spoken language. */
 const unsupportedSpeech = () => { const languages = LOCAL_MODEL_BY_ID.get(prefs.asr.model)?.languages; return Boolean(languages) && flow.source !== 'auto' && !languages.includes(flow.source.toLowerCase().split('-')[0]); };
+function compatibleTranslation(model) {
+  if (!model || flow.source === 'auto') return true;
+  if (model.runner === 'opus') return supportsOpus(model, flow.source, flow.target);
+  if (model.runner === 'nllb') return !!(nllbCode(flow.source) && nllbCode(flow.target));
+  return true;
+}
+
+function translationPicker() {
+  const selected = prefs.translation.model || AUTO_MODEL;
+  const models = LOCAL_MODELS.filter(m => m.kind === 'translation' && (m.id === selected || compatibleTranslation(m)));
+  return html`<select data-change="flow-local-translation" aria-label="On-device translation model">
+    <option value="${AUTO_MODEL}" ${selected === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>
+    ${'Translator' in globalThis || selected === BUILTIN_MODEL ? html`<option value="${BUILTIN_MODEL}" ${selected === BUILTIN_MODEL ? 'selected' : ''}>Browser built-in</option>` : ''}
+    ${models.map(m => html`<option value="${m.id}" ${selected === m.id ? 'selected' : ''} ${compatibleTranslation(m) ? '' : 'disabled'}>${m.name}${m.runner === 'nllb' ? ' · non-commercial only' : ''}</option>`)}
+  </select>
+  ${!compatibleTranslation(LOCAL_MODEL_BY_ID.get(selected)) ? html`<p class="hint warn" role="alert">Choose a translation model that supports this language pair.</p>` : ''}`;
+}
+
 function engineChoice(kind) {
   const p = providerOf(kind), local = p.id === 'local';
   const hosted = providers(kind).filter(x => x.id !== 'local');
@@ -126,7 +144,8 @@ function engineChoice(kind) {
     <label class="${local ? '' : 'on'}"><input type="radio" name="engine-${kind}" value="online" data-change="flow-engine" data-kind="${kind}" ${local ? '' : 'checked'}>${icon('cloud')}<span><strong>Online</strong><small>${local ? 'Faster · your API key' : p.name}</small></span></label>
   </div>
   ${local && kind === 'asr' ? html`<select data-change="flow-local-model" aria-label="On-device speech model">${LOCAL_MODELS.filter(m => m.kind === 'asr').map(m => html`<option value="${m.id}" ${prefs.asr.model === m.id ? 'selected' : ''}>${m.name} · ${m.note}</option>`)}</select>
-    ${unsupportedSpeech() ? html`<p class="hint warn" role="alert">${icon('alert')}<span>${LOCAL_MODEL_BY_ID.get(prefs.asr.model).name} does not cover ${languageName(flow.source)}. Pick a Whisper model for this episode.</span></p>` : ''}` : ''}
+    ${unsupportedSpeech() ? html`<p class="hint warn" role="alert">${icon('alert')}<span>${LOCAL_MODEL_BY_ID.get(prefs.asr.model).name} does not cover ${languageName(flow.source)}. Pick a multilingual Whisper model for this episode.</span></p>` : ''}` : ''}
+  ${local && kind === 'translation' ? translationPicker() : ''}
   ${local ? '' : html`<div class="inline-fields">
     <select data-change="flow-provider" data-kind="${kind}" aria-label="Online service">${hosted.map(x => html`<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${x.name}</option>`)}</select>
     ${p.id === 'puter' ? '' : html`<input type="password" autocomplete="off" placeholder="${keyRemembered(kind) ? 'API key (remembered)' : 'API key (kept until reload)'}" value="${getKey(kind)}" data-input="flow-key" data-kind="${kind}" aria-label="${p.name} API key">`}
@@ -151,7 +170,13 @@ function renderProcess() {
   // Speech recognition identifies the language itself; existing text can be identified by the browser where supported.
   const detectable = (flow.kind === 'asr' && !flow.publisher) || textDetectionAvailable() || (flow.kind === 'translate' && !unknownLanguage(e.doc?.language));
   const sourceMissing = doTranslate && trLocal && flow.source === 'auto' && !detectable;
-  const blocked = (needsAudio && !e.audioUrl) || sourceMissing || (flow.kind === 'translate' && !e.doc) || (relayRequired && !flow.relayConsent) || (doTranslate && !modelReady('translation'));
+  // The uploaded WAVs can be substantially larger than the compressed file.
+  // Feed durations are estimates, so only the decoder enforces the actual cap.
+  const wavMB = flow.kind === 'asr' && !flow.publisher && ['openai', 'groq', 'custom', 'together'].includes(providerOf('asr').id)
+    ? Math.ceil(Number(e.duration) * 32000 / 1048576) : 0;
+  const unsupported = (flow.kind === 'asr' && !flow.publisher && asrLocal && unsupportedSpeech())
+    || (doTranslate && trLocal && !compatibleTranslation(LOCAL_MODEL_BY_ID.get(prefs.translation.model)));
+  const blocked = unsupported || (needsAudio && !e.audioUrl) || sourceMissing || (flow.kind === 'translate' && !e.doc) || (relayRequired && !flow.relayConsent) || (doTranslate && !modelReady('translation'));
   const steps = [
     ...(needsAudio ? [['download', 'Get audio']] : []),
     ...(flow.kind === 'asr' ? [[flow.publisher ? 'transcript' : 'wave', flow.publisher ? 'Publisher transcript' : 'Transcribe']] : []),
@@ -177,6 +202,7 @@ function renderProcess() {
       <label class="${flow.publisher ? '' : 'on'}"><input type="radio" name="words" value="speech" data-change="flow-words" ${flow.publisher ? '' : 'checked'}>${icon('wave')}<span><strong>Speech recognition</strong><small>From the audio</small></span></label>
     </div>` : ''}
     ${flow.kind === 'asr' && !flow.publisher ? html`<h3 class="mini-heading">Transcribe on</h3>${engineChoice('asr')}` : ''}
+    ${wavMB > prefs.maxUploadMB ? html`<p class="hint warn">${icon('alert')}<span>About ${wavMB} MB of WAV audio would exceed your ${prefs.maxUploadMB} MB upload limit. Choose This device or adjust Settings › Advanced › Processing limits.</span></p>` : ''}
     ${doTranslate ? html`<h3 class="mini-heading">Translate on</h3>${engineChoice('translation')}` : ''}
     ${relayRequired ? html`<div class="callout"><strong>DeepL needs a browser relay</strong><p class="small">DeepL blocks direct browser calls. Podlingua's Cloudflare receives the text and your DeepL API key, forwards them only to DeepL, and does not store them. Your DeepL API allowance applies; no automatic retry or provider switch.</p><label class="check"><input type="checkbox" data-change="flow-relay-consent" ${flow.relayConsent ? 'checked' : ''}>Allow DeepL relay for this operation</label></div>` : ''}
     <ol class="pipeline" aria-label="Steps">${steps.map(([glyph, label]) => html`<li>${icon(glyph)}<span>${label}</span></li>`)}</ol>
@@ -212,8 +238,15 @@ function processSteps(e) {
 }
 
 /* ---------- Audio help (publisher blocks direct download) ---------- */
-let helpId = null, relay = null;
-export function openAudioHelp(id) { helpId = id; openSheet(renderHelp, {onClose: () => relay?.controller.abort()}); }
+let helpId = null, relay = null, relayError = '';
+export function openAudioHelp(id) {
+  relay?.controller.abort();
+  relay = null;
+  helpId = id;
+  const failed = failedJob(id);
+  relayError = failed?.code === 'MEDIA_NETWORK_BLOCKED' ? failed.error : '';
+  openSheet(renderHelp, {onClose: () => { relay?.controller.abort(); relay = null; }});
+}
 function renderHelp() {
   const e = store.byId.get(helpId);
   if (!e) return close;
@@ -222,7 +255,8 @@ function renderHelp() {
     <p class="muted">${e.title}: the publisher doesn't allow direct copying in the browser.</p>
     ${canRelay ? html`<div class="callout">
         <strong>${icon('zap')}Fetch it for me</strong>
-        <p class="small">Passes the recording through Podlingua's Cloudflare relay (known podcast hosts, up to your download limit, at most 200 MB). Nothing is stored or sent to AI services.</p>
+        <p class="small">Passes the recording through Podlingua's Cloudflare relay (known podcast hosts, up to your download limit, at most 200 MB). For blocked Podigee redirects, the browser may fetch the same episode directly from Podigee. No audio goes to AI services in this step.</p>
+        ${relayError ? html`<p class="hint warn" role="alert">${relayError}</p>` : ''}
         ${relay ? html`<div class="job-line">${ring(relay.progress)}<span>${relay.message}</span><button type="button" class="btn small ghost" data-act="relay-cancel">Cancel</button></div>`
           : html`<button type="button" class="btn primary wide" data-act="relay-start">${icon('download')}Use relay</button>
             <label class="check"><input type="checkbox" data-change="relay-always" ${library.settings().relayFallback === true ? 'checked' : ''}>Do this automatically for blocked podcasts</label>`}
@@ -332,7 +366,7 @@ on('click', {
   'flow-start': async () => {
     const e = store.byId.get(flow.id);
     if (!e) return;
-    if ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'local') prewarmBuiltinTranslator(flow.source === 'auto' ? e.doc?.language : flow.source, flow.target);
+    if ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'local' && [AUTO_MODEL, BUILTIN_MODEL].includes(prefs.translation.model)) prewarmBuiltinTranslator(flow.source === 'auto' ? e.doc?.language : flow.source, flow.target);
     const puterNeeded = (flow.kind === 'asr' && !flow.publisher && providerOf('asr').id === 'puter') || ((flow.kind === 'translate' || flow.translate) && providerOf('translation').id === 'puter');
     // Sign-in must be the first thing this click does: browsers block the pop-up after any other wait.
     if (puterNeeded && !puterSignedIn()) {
@@ -359,13 +393,31 @@ on('click', {
   'relay-start': async () => {
     const e = store.byId.get(helpId);
     if (!e || relay) return;
-    relay = {controller: new AbortController(), progress: null, message: 'Connecting'};
+    relayError = '';
+    const attempt = relay = {controller: new AbortController(), progress: null, message: 'Connecting'};
+    const {signal} = attempt.controller;
     refreshSheet();
     try {
-      const audio = await fetchRelayAudio(e.audioUrl, {consent: true, signal: relay.controller.signal, maxMB: Number(library.settings().maxDownloadMB) || 100, onProgress: p => { relay.progress = p.progress; relay.message = `${(p.loaded / 1048576).toFixed(1)} MB`; refreshSheet(); }});
-      await library.attachAudio(e.id, audio);
-      relay = null; toast('Audio ready'); openProcess(e.id, 'asr');
-    } catch (error) { const cancelled = relay?.controller.signal.aborted; relay = null; refreshSheet(); if (!cancelled) throw error; }
+      const audio = await fetchRelayAudio(e.audioUrl, {consent: true, signal, maxMB: Number(library.settings().maxDownloadMB) || 100,
+        onProgress: p => {
+          if (relay !== attempt) return;
+          const message = p.status || `${(p.loaded / 1048576).toFixed(1)} MB`;
+          if (attempt.message === message) return;
+          attempt.progress = p.progress;
+          attempt.message = message;
+          refreshSheet();
+        }});
+      signal.throwIfAborted();
+      await library.attachAudio(e.id, audio, {expectedURL: e.audioUrl});
+      if (relay !== attempt || signal.aborted) return;
+      relay = null;
+      toast('Audio ready');
+      openProcess(e.id, 'asr');
+    } catch (error) {
+      if (relay === attempt && !signal.aborted) relayError = error.message;
+    } finally {
+      if (relay === attempt) { relay = null; refreshSheet(); }
+    }
   },
   'relay-cancel': () => relay?.controller.abort(),
   'help-retry': () => { const e = store.byId.get(helpId); if (e) { closeSheet(); enqueue(e.id, e.title, [{kind: 'download', config: {retry: true}}]); } },
@@ -380,6 +432,7 @@ on('change', {
   'flow-relay-consent': el => { flow.relayConsent = el.checked; refreshSheet(); },
   'relay-always': el => library.saveSettings({relayFallback: el.checked}),
   'flow-remember-key': el => { rememberKey(el.dataset.kind, el.checked); refreshSheet(); },
+  'flow-local-translation': el => { savePrefs({translation: {model: el.value}}); refreshSheet(); },
   'flow-local-model': el => { savePrefs({asr: {model: el.value}}); refreshSheet(); },
   'flow-engine': el => { const kind = el.dataset.kind; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
   'flow-provider': el => { flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },

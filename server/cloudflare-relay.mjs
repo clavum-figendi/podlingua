@@ -1,9 +1,9 @@
-// Podlingua podcast relay (Cloudflare Worker, cf-2). Deploy as worker.mjs with cloudflare-metadata.json.
+// Podlingua podcast relay (Cloudflare Worker, cf-4). Deploy as worker.mjs with cloudflare-metadata.json.
 // POST /fetch {url}: public audio from known podcast hosting/tracking hosts (exact host or subdomain).
 // POST /text  {url}: a feed, transcript or chapters file from any public HTTPS host, accepted only
 //                    when the body is XML, JSON, WebVTT or SRT. No cookies, keys or caller headers
 //                    are forwarded; redirects are revalidated hop by hop; nothing is stored.
-const ORIGIN = 'https://clavum-figendi.github.io', MAX = 200 * 1024 * 1024, MAX_TEXT = 32 * 1024 * 1024, VERSION = 'cf-3';
+const ORIGIN = 'https://clavum-figendi.github.io', MAX = 200 * 1024 * 1024, MAX_TEXT = 32 * 1024 * 1024, VERSION = 'cf-4';
 // Podcast hosting CDNs, tracking/measurement redirectors and public broadcasters' audio hosts.
 export const AUDIO_HOSTS = [
   'podigee-cdn.net', 'libsyn.com', 'libsynpro.com', 'megaphone.fm', 'simplecastaudio.com', 'simplecast.com', 'buzzsprout.com',
@@ -31,8 +31,24 @@ export function relayAudioURL(value) { const u = publicHttps(value); if (!hostMa
 /** Validates a feed/transcript URL; tokens in the query are refused so private subscriptions never transit the relay. */
 export function relayTextURL(value) { const u = publicHttps(value); if ([...u.searchParams.keys()].some(k => /token|key|auth|secret|password|signature|sig$/i.test(k))) throw Error('url'); return u.href; }
 
+// Podigee's feed endpoint redirects to its CORS-enabled media host. Some
+// downstream ad redirects are unavailable to Workers. Only return the public
+// media path for the same episode, without ad targeting or arbitrary parameters.
+export function podigeeMediaURL(enclosure, destination) {
+  try {
+    const original = publicHttps(enclosure), media = publicHttps(destination);
+    if (original.hostname !== 'audio.podigee-cdn.net' || media.hostname !== 'adswizz.podigee-cdn.net') return;
+    const id = /^\/(\d+)-[a-z]-[a-f0-9]+\.mp3$/i.exec(original.pathname)?.[1];
+    if (!id || !/^\/media\/[a-z0-9_-]+\.mp3$/i.test(media.pathname) || !media.pathname.includes('_episode_' + id + '_')) return;
+    const collection = media.searchParams.get('awCollectionId'), version = media.searchParams.get('v');
+    if (media.searchParams.get('awEpisodeId') !== id || !/^svo_[a-z0-9]+$/i.test(collection || '') || !/^\d+$/.test(version || '')) return;
+    media.search = new URLSearchParams({awCollectionId: collection, awEpisodeId: id, source: 'feed', v: version});
+    return media.href;
+  } catch { return; }
+}
+
 const headers = {'Access-Control-Allow-Origin': ORIGIN, 'Vary': 'Origin', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'};
-const reply = (status, error) => new Response(JSON.stringify({error}), {status, headers: {...headers, 'Content-Type': 'application/json'}});
+const reply = (status, error, alternate) => new Response(JSON.stringify({error, alternate}), {status, headers: {...headers, 'Content-Type': 'application/json'}});
 async function body(request) {
   const reader = request.body?.getReader(); if (!reader) throw Error('body');
   let size = 0; const chunks = [];
@@ -51,32 +67,44 @@ export function textKind(bytes) {
   if (/^\d+\r?\n\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s+-->/.test(head)) return 'application/x-subrip';
   return '';
 }
-async function follow(url, validate, accept, fetcher, signal) {
+async function follow(url, validate, accept, fetcher, signal, onFirstRedirect) {
   for (let hops = 0; hops <= 5; hops++) {
     const upstream = await fetcher(url, {method: 'GET', redirect: 'manual', headers: {Accept: accept, 'Accept-Encoding': 'identity', 'User-Agent': 'Podlingua-relay/2 (+https://github.com/clavum-figendi/podlingua)'}, signal});
     if (![301, 302, 303, 307, 308].includes(upstream.status)) return upstream;
     const location = upstream.headers.get('Location'); await upstream.body?.cancel();
     if (hops === 5 || !location) throw Error('redirect');
     url = validate(new URL(location, url).href);
+    if (!hops) onFirstRedirect?.(url);
   }
   throw Error('redirect');
 }
 async function audio(url, fetcher, control, clean) {
-  const upstream = await follow(url, relayAudioURL, 'audio/*,video/mp4;q=0.5', fetcher, control.signal);
+  let alternate, upstream;
+  try {
+    upstream = await follow(url, relayAudioURL, 'audio/*,video/mp4;q=0.5', fetcher, control.signal,
+      next => { alternate = podigeeMediaURL(url, next); });
+  } catch (error) {
+    if (alternate && ['url', 'redirect'].includes(error.message)) error.alternate = alternate;
+    throw error;
+  }
   const type = upstream.headers.get('Content-Type') || '', raw = upstream.headers.get('Content-Length'), length = Number(raw);
-  if (upstream.status !== 200 || !/^(audio\/|video\/mp4)/i.test(type) || !raw || !/^\d+$/.test(raw) || !Number.isSafeInteger(length) || length < 1 || length > MAX || !upstream.body) { await upstream.body?.cancel().catch(() => {}); throw Error('media_' + upstream.status + '_' + (raw ? 'sized' : 'unsized')); }
+  let failure;
+  if (upstream.status !== 200) failure = 'media_' + upstream.status;
+  else if (!/^(audio\/|video\/mp4(?:;|$))/i.test(type)) failure = 'media_format';
+  else if (!upstream.body || (raw !== null && (!/^\d+$/.test(raw) || !Number.isSafeInteger(length) || length < 1 || length > MAX))) failure = 'media_size';
+  if (failure) { await upstream.body?.cancel().catch(() => {}); throw Error(failure); }
   const reader = upstream.body.getReader(); let total = 0;
   const stream = new ReadableStream({
     async pull(controller) {
       try {
         const {done, value} = await reader.read();
-        if (done) { if (total !== length) throw Error('length'); clean(); controller.close(); return; }
-        total += value.byteLength; if (total > length) throw Error('size'); controller.enqueue(value);
+        if (done) { if (!total || (raw !== null && total !== length)) throw Error('length'); clean(); controller.close(); return; }
+        total += value.byteLength; if (total > (raw === null ? MAX : length)) throw Error('size'); controller.enqueue(value);
       } catch { clean(); control.abort(); await reader.cancel().catch(() => {}); controller.error(Error('Audio transfer interrupted')); }
     },
     async cancel() { clean(); control.abort(); await reader.cancel().catch(() => {}); },
   });
-  return new Response(stream, {headers: {...headers, 'Content-Type': type, 'Content-Length': String(length)}});
+  return new Response(stream, {headers: {...headers, 'Content-Type': type, ...(raw === null ? {} : {'Content-Length': String(length)})}});
 }
 async function text(url, fetcher, control) {
   const upstream = await follow(url, relayTextURL, 'application/rss+xml,application/atom+xml,application/xml,text/xml,application/json,text/vtt,*/*;q=0.1', fetcher, control.signal);
@@ -122,8 +150,8 @@ export async function handle(request, env = {}, fetcher = fetch) {
     return response;
   } catch (error) {
     clean(); control.abort();
-    const reason = /^(url|redirect|media_\d{3}_(un)?sized|text_(\d{3}|size|format))$/.test(error.message) ? error.message : 'network';
-    return reply(502, route.reason + reason);
+    const reason = /^(url|redirect|media_(\d{3}|format|size)|text_(\d{3}|size|format))$/.test(error.message) ? error.message : 'network';
+    return reply(502, route.reason + reason, route.run === audio && error.alternate ? podigeeMediaURL(url, error.alternate) : undefined);
   }
 }
 export default {fetch(request, env) { return handle(request, env); }};

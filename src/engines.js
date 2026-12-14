@@ -163,7 +163,8 @@ export async function transcribe(file,config,opts={}) {
     // Read by hand: leaving a for-await early would close the stream and drop the rest of the episode.
     for(let next;ahead.length<24&&!(next=await stream.next()).done;){ahead.push(next.value);if(next.value.pieceEnd)break;}
     if(c.provider==='local')local=localRunner(operation.signal,onProgress);
-    let language=requested || resume?.language || undefined;
+    const languages = c.provider === 'local' && LOCAL_MODEL_BY_ID.get(c.model)?.languages;
+    let language=requested || resume?.language || (languages?.length === 1 ? languages[0] : undefined);
     if(!language && c.provider==='local')language=await detectSpokenLanguage(local,ahead,c,operation.signal,onProgress);
     const segments=resume?[...resume.segments]:[];
     let index=0;

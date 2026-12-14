@@ -19,14 +19,21 @@ export async function fetchMedia(url,{signal,maxMB=200,onProgress=()=>{},fetchFn
   try{
     controller.signal.throwIfAborted();
     let response;try{response=await fetchFn(target,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'follow'});}catch(error){if(controller.signal.aborted)throw controller.signal.reason;const failure=new Error('This recording could not be copied directly. Open audio help to save and attach it, or use a publisher transcript.');failure.code='MEDIA_NETWORK_BLOCKED';throw failure;}
-    if(!response.ok)throw new Error(`Download failed (HTTP ${response.status}).`);
+    if(!response.ok)throw Object.assign(new Error(`Download failed (HTTP ${response.status}).`),{code:'MEDIA_HTTP'});
     if(response.url)safePodcastURL(response.url);
     const declared=Number(response.headers.get('Content-Length'))||0,limit=maxMB*1024*1024;
     if(declared>limit){await response.body?.cancel();throw new Error('Media exceeds your download budget.');}
+    const type=response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    if(!response.body || response.status===206 || type?.startsWith('text/') || ['application/json','application/xml','application/xhtml+xml'].includes(type)){
+      await response.body?.cancel().catch(()=>{});
+      throw new Error('The publisher did not return a complete recording. Open the recording and attach a saved audio file.');
+    }
     const reader=response.body.getReader(),chunks=[];let total=0;
     try{while(true){controller.signal.throwIfAborted();const {done,value}=await reader.read();if(done)break;total+=value.length;if(total>limit)throw new Error('Media exceeds your download limit.');chunks.push(value);onProgress({loaded:total,total:declared,progress:declared?total/declared*100:undefined});}}
     catch(error){await reader.cancel();throw error;}finally{reader.releaseLock();}
-    return new Blob(chunks,{type:response.headers.get('Content-Type')?.split(';')[0]||'application/octet-stream'});
+    controller.signal.throwIfAborted();
+    if(!total || (declared && !response.headers.get('Content-Encoding') && declared!==total))throw new Error('The recording was empty or incomplete. Try downloading it again.');
+    return new Blob(chunks,{type:type||'application/octet-stream'});
   }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
 const allowedSettings=['skipBack','skipForward','defaultSpeed','followQueue','skipCompleted','autoDeletePlayed','enqueueDownloaded','autoDownload','autoDownloadLimit','refreshMinutes','maxDownloadMB','proxy','allowProxy','relayFallback','theme','includeExplicit','rememberPosition','country','queueLocked','queueKeepSorted','queueSort','enqueuePosition'];
@@ -90,7 +97,7 @@ export async function downloadEpisode(id,{signal,onProgress}={}){
     try{audio=await fetchMedia(before.audioUrl,{signal,onProgress,maxMB,proxy:state.settings?.proxy,allowProxy:state.settings?.allowProxy});}
     catch(error){
       // The publisher blocks browser copies: with the user's standing relay permission, fetch it through the relay instead of asking.
-      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||!supportsAudioRelay(before.audioUrl))throw error;
+      if(error.code!=='MEDIA_NETWORK_BLOCKED'||state.settings?.relayFallback!==true||state.settings?.proxy||!supportsAudioRelay(before.audioUrl))throw error;
       audio=await fetchRelayAudio(before.audioUrl,{consent:true,signal,onProgress,maxMB});
     }
     const after=await getEpisode(id);if(!after||after.audioUrl!==before.audioUrl)throw new Error('Episode was deleted or its media URL changed during download.');

@@ -117,3 +117,51 @@ test('work interrupted by a reload comes back as Resume and never resends finish
   expect(calls[0]).toEqual(texts.slice(0, 5));
   expect(calls.slice(2).flat()).toEqual(texts.slice(5));
 });
+
+test('GAG584 recovers from the live relay redirect error and offers compatible local models', async ({page}) => {
+  await page.setViewportSize({width:390, height:844});
+  await mockNetwork(page.context());
+  const enclosure = 'https://audio.podigee-cdn.net/2659033-m-dd071147a30a77531ea5a75e54d66281.mp3?source=feed';
+  const headers = {'Access-Control-Allow-Origin':'*'};
+  await page.route(BLOCKED, route => route.fulfill({headers, contentType: 'application/xml',
+    body: rss.replace('https://traffic.megaphone.fm/BLOCK1.mp3', enclosure).replace('<language>fr', '<language>de').replace('Épisode bloqué','GAG584: Wunderbücher')}));
+  await page.route(enclosure, r => r.abort('failed'));
+  let attempts = 0, copies = 0;
+  await page.route(RELAY + '/fetch', r => {
+    attempts++;
+    return r.fulfill({status:502, headers, json:{error: attempts === 1 ? 'audio_unavailable_media_403_sized' : 'audio_unavailable_url'}});
+  });
+  await page.route('https://adswizz.podigee-cdn.net/**', r => {
+    copies++;
+    expect(new URL(r.request().url()).searchParams.get('awEpisodeId')).toBe('2659033');
+    return r.fulfill({headers, contentType:'audio/wav', body:wav()});
+  });
+  await page.goto('/podlingua/#/discover');
+  await page.fill('#discover-q', BLOCKED);
+  await page.keyboard.press('Enter');
+  await page.locator('.ep-main').first().click();
+  await page.locator('#sheet [data-act="sheet-download"]').click();
+  await page.locator('[data-act="relay-start"]').click();
+  await expect(page.locator('#sheet [role="alert"]')).toContainText('HTTP 403');
+  expect(copies).toBe(0);
+  await page.locator('[data-act="relay-start"]').click();
+  const speech = page.getByLabel('On-device speech model');
+  await expect(speech).toBeVisible();
+  expect(copies).toBe(1);
+  const start = page.locator('[data-act="flow-start"]');
+  await page.getByLabel('Spoken language').selectOption('de');
+  await speech.selectOption('Xenova/whisper-tiny.en');
+  await expect(start).toBeDisabled();
+  await speech.selectOption('Xenova/whisper-medium');
+  await expect(start).toBeEnabled();
+  await page.getByLabel('Spoken language').selectOption('en');
+  await page.getByLabel('Translate into').selectOption('pt-BR');
+  const translation = page.getByLabel('On-device translation model');
+  await translation.selectOption('Xenova/opus-mt-en-ROMANCE');
+  await expect(start).toBeEnabled();
+  await page.getByLabel('Translate into').selectOption('pl');
+  await expect(start).toBeDisabled();
+  await translation.selectOption('Xenova/opus-mt-en-mul');
+  await expect(start).toBeEnabled();
+  expect(await page.locator('#sheet').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});

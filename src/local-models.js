@@ -24,8 +24,42 @@ export const OPUS_PAIRS = Object.fromEntries(Object.entries(OPUS_TARGETS).flatMa
 const OPUS_LICENSES = {'en-fr': 'Apache-2.0', 'fr-en': 'Apache-2.0', 'de-en': 'Apache-2.0', 'en-zh': 'Apache-2.0', 'en-ar': 'Apache-2.0', 'en-de': 'CC-BY-4.0'};
 // Multi-variant targets need a sentence-initial token naming the variety.
 const OPUS_VARIANT = {zh: target => /-(tw|hk|mo)$|hant/i.test(target) ? '>>cmn_Hant<< ' : '>>cmn_Hans<< ', ar: () => '>>ara<< '};
-/** Text prefix an OPUS model needs for this target ('' for single-variety targets). */
-export const opusPrefix = (model, target) => model.startsWith('Xenova/opus-mt-en-') ? OPUS_VARIANT[base(target)]?.(String(target)) ?? '' : '';
+// Shared Marian checkpoints. Only list directions with known source support
+// and a corresponding target token in the reverse model's tokenizer.
+const romance = {fr: 'fr', es: 'es', it: 'it', pt: 'pt', ro: 'ro', ca: 'ca'};
+const multilingual = {
+  fr: 'fra', de: 'deu', es: 'spa', it: 'ita', pt: 'por', nl: 'nld', sv: 'swe', da: 'dan', no: 'nob', fi: 'fin', pl: 'pol',
+  cs: 'ces', ro: 'ron', hu: 'hun', el: 'ell', tr: 'tur', ru: 'rus', uk: 'ukr', ar: 'ara', he: 'heb', fa: 'pes', hi: 'hin',
+  bn: 'ben', zh: 'cmn_Hans', ja: 'jpn', vi: 'vie', th: 'tha', id: 'ind', ms: 'zlm_Latn', ca: 'cat', lt: 'lit', lv: 'lav',
+  et: 'est', sl: 'slv', bg: 'bul', hr: 'hrv', af: 'afr',
+};
+const groups = [['ROMANCE', 'Romance languages', romance], ['mul', 'Multilingual', multilingual]]
+  .flatMap(([group, name, codes]) => [true, false].map(fromEnglish => ({
+    kind: 'translation', runner: 'opus', license: 'Apache-2.0', codes, fromEnglish,
+    id: 'Xenova/opus-mt-' + (fromEnglish ? 'en-' + group : group + '-en'),
+    name: 'OPUS ' + (fromEnglish ? 'English → ' + name : name + ' → English'),
+    note: Object.keys(codes).join(', '),
+  })));
+
+export function supportsOpus(spec, source, target) {
+  const from = base(source), to = base(target);
+  if (spec.pair) return from === spec.pair[0] && to === spec.pair[1];
+  return spec.fromEnglish ? from === 'en' && Object.hasOwn(spec.codes, to)
+    : to === 'en' && Object.hasOwn(spec.codes, from);
+}
+
+/** Text prefix an OPUS model needs for this target (empty for a fixed target). */
+export function opusPrefix(model, target) {
+  const spec = LOCAL_MODEL_BY_ID.get(model);
+  if (spec?.fromEnglish) {
+    const code = base(target);
+    let token = spec.codes[code];
+    if (spec.codes === romance && /^pt-(br|pt)$/i.test(target)) token = 'pt_' + target.slice(-2).toUpperCase();
+    if (code === 'zh' && /-(tw|hk|mo)$|hant/i.test(target)) token = 'cmn_Hant';
+    return `>>${token}<< `;
+  }
+  return model.startsWith('Xenova/opus-mt-en-') ? OPUS_VARIANT[base(target)]?.(String(target)) ?? '' : '';
+}
 
 const FLORES = {
   en: 'eng_Latn', fr: 'fra_Latn', de: 'deu_Latn', es: 'spa_Latn', it: 'ita_Latn', pt: 'por_Latn', nl: 'nld_Latn', sv: 'swe_Latn', da: 'dan_Latn', no: 'nob_Latn',
@@ -40,14 +74,21 @@ export const LOCAL_MODELS = [
   whisper('Xenova/whisper-tiny', 'Whisper Tiny', 'Fastest'),
   whisper('Xenova/whisper-base', 'Whisper Base', 'More accurate · more memory'),
   whisper('onnx-community/whisper-small', 'Whisper Small', 'Clearly better on accents and noise · ~250–490 MB'),
+  whisper('Xenova/whisper-medium', 'Whisper Medium', 'Multilingual · high memory use · GPU recommended', WHISPER_LARGE_GPU),
+  ...['Tiny', 'Base', 'Small'].map(size => ({
+    ...whisper(`Xenova/whisper-${size.toLowerCase()}.en`, `Whisper ${size}.en`, 'English only · skips language detection'),
+    languages: ['en'],
+  })),
   whisper('onnx-community/whisper-large-v3-turbo', 'Whisper Large v3 Turbo', 'Best accuracy · 0.8–1.6 GB · needs a GPU to be usable', WHISPER_LARGE_GPU),
   {kind: 'asr', runner: 'cohere', id: COHERE_NANO, name: 'Cohere Transcribe 2 Nano', note: 'Experimental · word-level timing · 14 languages · ~300 MB', license: 'Apache-2.0',
     languages: ['ar', 'de', 'el', 'en', 'es', 'fr', 'it', 'ja', 'ko', 'nl', 'pl', 'pt', 'vi', 'zh']},
+  ...groups,
   ...Object.entries(OPUS_PAIRS).map(([pair, id]) => ({kind: 'translation', runner: 'opus', id, pair: pair.split('-'), name: `OPUS ${pair.replace('-', ' → ')}`, note: '~110 MB', license: OPUS_LICENSES[pair] ?? 'Not verified by Podlingua: see the Helsinki-NLP model card'})),
   {kind: 'translation', runner: 'm2m', id: M2M100, name: 'M2M100', note: '100 languages · ~630 MB', license: 'MIT'},
   {kind: 'translation', runner: 'nllb', id: NLLB, name: 'NLLB-200', note: '200 languages · ~900 MB · non-commercial licence', license: 'CC-BY-NC-4.0'},
 ];
 export const LOCAL_MODEL_BY_ID = new Map(LOCAL_MODELS.map(model => [model.id, model]));
 
-/** Smallest app-downloaded model for a pair: a matching OPUS direction, otherwise multilingual M2M100. */
-export const localModelFor = (source, target) => OPUS_PAIRS[`${base(source)}-${base(target)}`] || M2M100;
+/** Prefer a dedicated pair, then a compatible group, then M2M100. */
+export const localModelFor = (source, target) => OPUS_PAIRS[`${base(source)}-${base(target)}`]
+  || groups.find(spec => supportsOpus(spec, source, target))?.id || M2M100;

@@ -33,3 +33,28 @@ test('text relay returns feeds and transcripts, refuses other content, private h
   const declared=await handle(textReq('https://feeds.example.org/declared.xml'),limiter,async()=>new Response('<rss/>',{headers:{'Content-Length':String(40*1024*1024)}}));
   assert.equal((await declared.json()).error,'text_unavailable_text_size','declared oversize is refused before reading the body');
 });
+
+test('validated Podigee handoff is limited to the original episode and removes targeting parameters', async () => {
+  const original = 'https://audio.podigee-cdn.net/4321-m-abcd.mp3?source=feed';
+  const media = 'https://adswizz.podigee-cdn.net/media/podcast_123_episode_4321_example.mp3?awCollectionId=svo_123&awEpisodeId=4321&source=feed&v=42';
+  for (const [first, expected] of [[media + '&aw_0_1st.age=x', media], [media.replaceAll('4321','7654'), undefined], [media.replace('adswizz.', 'other.'), undefined]]) {
+    let calls = 0;
+    const out = await handle(req(original), {}, async () => Response.redirect(++calls === 1 ? first : 'https://other.example/file.mp3'));
+    assert.equal(out.status, 502);
+    const data = await out.json();
+    assert.equal(data.error, 'audio_unavailable_url');
+    assert.equal(data.alternate, expected);
+    assert.equal(calls, 2);
+  }
+});
+
+test('audio streaming accepts chunked media, rejects incomplete bodies and reports format errors', async () => {
+  const audio = length => new Response('ID3', {headers:{'content-type':'audio/mpeg', ...(length ? {'content-length':length} : {})}});
+  const ok = await handle(req(), {}, async () => audio());
+  assert.equal(ok.headers.has('content-length'), false);
+  assert.equal(await ok.text(), 'ID3');
+  const short = await handle(req(), {}, async () => audio('7'));
+  await assert.rejects(short.arrayBuffer(), /interrupted/);
+  const html = await handle(req(), {}, async () => new Response('<html>'));
+  assert.equal((await html.json()).error, 'audio_unavailable_media_format');
+});

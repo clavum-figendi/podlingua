@@ -87,6 +87,10 @@ These adapters have request/response fixture tests, not real credentialed infere
 | `Xenova/opus-mt-fr-en` | French → English only; upstream card Apache-2.0.[37][41] |
 | `Xenova/opus-mt-en-de` | English → German only; upstream card **CC-BY-4.0**, not Apache-2.0.[38][42] |
 | `Xenova/opus-mt-de-en` | German → English only; upstream card Apache-2.0.[39][43] |
+| `Xenova/whisper-medium` | Multilingual speech recognition, substantial memory use. WebGPU recommended. [Model card](https://huggingface.co/Xenova/whisper-medium) |
+| `Xenova/whisper-tiny.en`, `whisper-base.en`, `whisper-small.en` | English only. Detect assumes English. [Tiny](https://huggingface.co/Xenova/whisper-tiny.en), [Base](https://huggingface.co/Xenova/whisper-base.en), [Small](https://huggingface.co/Xenova/whisper-small.en) |
+| `Xenova/opus-mt-en-ROMANCE`, `Xenova/opus-mt-ROMANCE-en` | English ↔ French, Spanish, Italian, Portuguese, Romanian and Catalan. [From English](https://huggingface.co/Helsinki-NLP/opus-mt-en-ROMANCE) and [to English](https://huggingface.co/Helsinki-NLP/opus-mt-ROMANCE-en), Apache-2.0. |
+| `Xenova/opus-mt-en-mul`, `Xenova/opus-mt-mul-en` | English ↔ selected languages in the model picker. [From English](https://huggingface.co/Helsinki-NLP/opus-mt-en-mul) and [to English](https://huggingface.co/Helsinki-NLP/opus-mt-mul-en), Apache-2.0. |
 | `onnx-community/whisper-small` | Multilingual ASR, more accurate than Base. OpenAI weights MIT.[31][44] |
 | `onnx-community/whisper-large-v3-turbo` | Multilingual ASR, best accuracy; 0.8–1.6 GB depending on device, WebGPU strongly recommended. OpenAI weights MIT.[31][45] |
 | `rjwittams/cohere-transcribe-2-nano-onnx-q4` | Cohere Transcribe 2 Nano, 14 languages (ar, de, el, en, es, fr, it, ja, ko, nl, pl, pt, vi, zh), word timestamps, language detection. Apache-2.0. **Experimental**: Podlingua's runner is not yet verified against the real weights.[46][47] |

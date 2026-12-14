@@ -126,7 +126,7 @@ const UPSTREAM_CARDS = {whisper: () => docs.whisper, m2m: () => docs.m2m, nllb: 
   opus: model => source('Upstream directional OPUS model card', `https://huggingface.co/Helsinki-NLP/${model.id.split('/')[1]}`), cohere: () => source('earshot: the reference browser implementation these graphs come from', 'https://github.com/rjwittams/earshot')};
 export const localModels = LOCAL_MODELS.map(model => ({
   id: model.id, kind: model.kind, name: model.name, upstreamLicense: model.license,
-  languages: model.pair ? `${model.pair[0]} → ${model.pair[1]} only` : model.languages ? model.languages.join(', ') : model.kind === 'asr' ? 'Multilingual speech transcription' : 'Multilingual; explicit source and target',
+  languages: model.pair ? `${model.pair[0]} → ${model.pair[1]} only` : model.codes ? model.name + ' (' + model.note + ')' : model.languages ? model.languages.join(', ') : model.kind === 'asr' ? 'Multilingual speech transcription' : 'Multilingual; explicit source and target',
   ...(model.pair ? {source: model.pair[0], target: model.pair[1]} : {}),
   license: `Upstream: ${model.license}; check the conversion card too`, sources: [card(model.id), UPSTREAM_CARDS[model.runner](model)],
   providerId:'local',hosting:'browser-offline',integration:'integrated',verifiedAt:PROVIDERS_VERIFIED_AT,downloadRequired:true,downloadSize:'Not measured: device-specific weight formats, runtime and cache state determine transfer size.',memory:'Not benchmarked on this device; available RAM is not equal to model file size.',speakerSupport:model.kind==='asr'?'none':'not-applicable'}));

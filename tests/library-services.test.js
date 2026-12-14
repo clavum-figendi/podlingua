@@ -19,3 +19,9 @@ test('portable backups retain downloaded audio and transcript metadata without p
  assert.equal(await out.episodes[0].audio.text(),'real audio');assert.equal(out.episodes[0].position,12);assert.equal(out.episodes[0].revision,undefined);assert.equal(out.episodes[0].key,undefined);assert.equal(out.state.settings.key,undefined);assert.equal(out.state.queue[0],'e1');
  const metadata=await parseBackup(await createBackup(data,false));assert.equal(metadata.episodes[0].audio,undefined);assert.equal(metadata.episodes[0].doc.segments[0].text,'Hello');
 });
+
+test('downloads never save an HTML page, partial response, empty or truncated file', async () => {
+  for (const response of [new Response('<html>'), new Response(null, {status:204}), new Response(new Uint8Array()), new Response(new Uint8Array(4), {status:206}), new Response(new Uint8Array(4), {headers:{'content-length':'7'}})]) {
+    await assert.rejects(fetchMedia('https://example.org/a', {fetchFn: async () => response}), /complete|empty/);
+  }
+});
