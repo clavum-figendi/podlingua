@@ -1,5 +1,5 @@
 // A dedicated worker keeps inference off the UI thread; terminate it to cancel.
-import {LOCAL_MODEL_BY_ID, nllbCode, opusPrefix, supportsOpus} from './local-models.js';
+import {LOCAL_MODEL_BY_ID, mbartCode, nllbCode, opusPrefix, supportsOpus} from './local-models.js';
 let cached;
 const nativeFetch=globalThis.fetch?.bind(globalThis);
 const WASM={device:'wasm',dtype:'q8'};
@@ -35,6 +35,7 @@ export async function executeInference(job, options = {}) {
   if (!preparing && !asr && (!job.source || job.source === 'auto')) throw new Error('Local translation requires an explicit source language.');
   const source=job.source?.toLowerCase().split('-')[0],target=job.target?.toLowerCase().split('-')[0];
   if(!preparing && spec.runner==='opus' && !supportsOpus(spec,source,target))throw new Error('Selected OPUS model does not support this language pair. Choose its matching direction or M2M100.');
+  if(!preparing && spec.runner==='mbart' && !(mbartCode(job.source) && mbartCode(job.target)))throw new Error('mBART-50 does not support this language pair. Choose another translation model.');
   if(!preparing && spec.runner==='nllb' && !(nllbCode(job.source)&&nllbCode(job.target)))throw new Error('NLLB-200 is not set up for this language pair in Podlingua. Choose M2M100.');
   if(!preparing && asr && spec.languages && source && source!=='auto' && !spec.languages.includes(source))throw new Error(`${spec.name} does not support this spoken language (it covers ${spec.languages.join(', ')}). Choose a multilingual Whisper model.`);
   if (!preparing && asr && (!(job.pcm instanceof Float32Array) || !job.pcm.length || job.pcm.length > 30*16000)) throw new Error('Invalid local audio chunk');
@@ -81,7 +82,10 @@ export async function executeInference(job, options = {}) {
     const options = monolingual ? {} : {task:'transcribe', ...(source && source !== 'auto' ? {language:source} : {})};
     return run(pipe => pipe(job.pcm, {return_timestamps:true, ...options}));
   }
-  const languages=spec.runner==='opus'?{}:spec.runner==='nllb'?{src_lang:nllbCode(job.source),tgt_lang:nllbCode(job.target)}:{src_lang:source,tgt_lang:target};
+  const code = spec.runner === 'mbart' ? mbartCode : spec.runner === 'nllb' ? nllbCode : null;
+  const languages = spec.runner === 'opus' ? {} : code
+    ? {src_lang:code(job.source), tgt_lang:code(job.target)}
+    : {src_lang:source, tgt_lang:target};
   const prefix=spec.runner==='opus'?opusPrefix(job.model,job.target):'';
   // Transformers.js 4 can split a Marian language tag into ordinary text
   // pieces. Put the actual vocabulary ID before the source token IDs instead.

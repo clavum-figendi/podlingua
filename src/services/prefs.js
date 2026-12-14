@@ -7,7 +7,7 @@ import {getProviderInfo} from '../provider-info.js';
 const KEY = 'podlingua-prefs-v2';
 const primary = tag => String(tag || '').toLowerCase().split('-')[0];
 const browserLanguage = primary(globalThis.navigator?.language) || 'en';
-export const LANGUAGES = ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'no', 'fi', 'pl', 'cs', 'ro', 'hu', 'el', 'tr', 'ru', 'uk', 'ar', 'he', 'fa', 'hi', 'bn', 'zh', 'ja', 'ko', 'vi', 'th', 'id', 'ms', 'ca', 'es-ES', 'es-US', 'pt-PT', 'pt-BR', 'zh-CN', 'zh-TW', 'lt', 'lv', 'et', 'sl', 'bg', 'hr', 'sk'];
+export const LANGUAGES = ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'no', 'fi', 'pl', 'cs', 'ro', 'hu', 'el', 'tr', 'ru', 'uk', 'ar', 'he', 'fa', 'hi', 'bn', 'zh', 'ja', 'ko', 'vi', 'th', 'id', 'ms', 'ca', 'es-ES', 'es-US', 'pt-PT', 'pt-BR', 'zh-CN', 'zh-TW', 'lt', 'lv', 'et', 'sl', 'bg', 'hr', 'sk', ...'af az cy gl gu is ka kk km lb mk ml mn mr my ne pa ps si sr sw ta tl ur yi'.split(' ')];
 export {LOCAL_MODELS};
 export const AUTO_MODEL = 'auto';
 

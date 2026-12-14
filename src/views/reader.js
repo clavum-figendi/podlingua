@@ -142,6 +142,7 @@ function loopBand() {
 function transport(e) {
   const sleeping = player.sleep.deadline ? clock(sleepRemaining() / 1000) : player.sleep.end ? 'End' : '';
   return html`<footer class="transport">
+    ${!player.hasVideo ? html`<button type="button" class="player-size" data-act="reader-size" aria-expanded="${String(!ui.compact)}">${icon(ui.compact ? 'up' : 'down')}${ui.compact ? 'Expand player' : 'Minimize player'}</button>` : ''}
     <div class="scrub">
       <span class="time" id="t-now">${clock(media.currentTime)}</span>
       <div class="scrub-track">${chapterTicks(e)}${loopBand()}<input id="scrubber" type="range" min="0" max="${Number.isFinite(media.duration) ? media.duration : 0}" step="0.1" value="${media.currentTime}" data-input="scrub" aria-label="Position"></div>
@@ -184,9 +185,10 @@ function render() {
       <button type="button" class="reader-title" data-act="episode" data-id="${e.id}"><span class="kicker">${showTitle(e)}</span><span>${e.title}</span></button>
       ${e.doc ? iconBtn('search', 'Find', 'reader-search', {}, ui.search ? 'on' : '') : ''}
       ${e.doc ? iconBtn('text', 'Reading options', 'reader-options') : ''}
+      ${iconBtn('sliders', 'Transcription and translation settings', 'process', {id:e.id, kind:savedEpisode()?.doc ? 'translate' : 'asr'})}
       ${iconBtn('more', 'More', 'reader-more')}
     </header>
-    <div class="reader-grid">
+    <div class="reader-grid ${ui.compact && !player.hasVideo ? 'compact-player' : ''}">
       <aside class="reader-side">
         <div class="art ${player.hasVideo ? 'video-slot' : ''}">${player.hasVideo ? '' : cover(coverOf(e), showTitle(e) || e.title, 'hero')}</div>
         ${player.error ? html`<p class="hint warn">${icon('alert')}${player.error}${e.audioUrl && !e.audio ? html` <button type="button" class="link" data-act="sheet-download" data-id="${e.id}">Download</button>` : ''}</p>` : ''}
@@ -535,6 +537,12 @@ on('click', {
   'find-prev': () => updateFind(-1),
   'find-next': () => updateFind(1),
   'reader-follow': () => { ui.follow = true; lastSeg = -1; window.dispatchEvent(new Event('podlingua:render')); tick(media); },
+  'reader-size': () => {
+    ui.compact = !ui.compact;
+    window.dispatchEvent(new Event('podlingua:render'));
+    lastSeg = -1;
+    tick(media);
+  },
   'reader-options': () => openSheet(optionsSheet),
   'reader-more': () => openSheet(moreSheet),
   'reader-shortcuts': () => openSheet(shortcutsSheet),

@@ -14,6 +14,12 @@ Choose **Read now** once the first speech chunk or translated batch arrives. Fin
 
 An installed browser translation pack can translate alongside speech recognition when using automatic or browser translation. Other translation engines start after transcription and show completed batches. For supported online speech services, **Transcribe the first minute sooner** splits long recordings near the first minute and can add a billable request. It starts off.
 
+## Long recordings and mobile playback
+
+In the reader, tap the sliders in the top bar for transcription and translation settings. **Minimize player** keeps seeking and play/pause available while freeing space for the transcript.
+
+Online speech services that receive WAV chunks may need more data than the original MP3. For example, 1 h 6 min 8 s is about 122 MiB at 16 kHz mono. When the estimate exceeds the limit, enable **Allow 130 MiB for this episode only** or choose **This device**. The per-episode switch leaves your default untouched. The precise amount offered depends on duration and file size. If an episode has no reliable duration, the decoder checks actual bytes as it goes.
+
 ## Using it
 
 Four tabs and a player — **Listen**, **Discover**, **Library**, **Words** — plus **Settings** (a gear). On phones they sit in a bottom tab bar; on larger screens in a left rail.

@@ -39,7 +39,8 @@ test('manual Resume after a daily rate limit keeps completed batches and never r
   expect(calls.length).toBe(2);
   await page.clock.runFor(2500);
   await page.getByRole('button', {name: 'Resume'}).click();
-  await expect(page.locator('.job-done')).toHaveCount(2);
+  // Three resumed requests include two 2.1 s pacing intervals before rendering.
+  await expect(page.locator('.job-done')).toHaveCount(2, {timeout: 12000});
   expect(calls[0]).toEqual(texts.slice(0, 5));
   // The lower 1024-token budget packs fewer lines per request; none of the first five is resent.
   expect(calls.slice(2).flat()).toEqual(texts.slice(5));

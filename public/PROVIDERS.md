@@ -4,6 +4,13 @@
 
 [Distil-Whisper Small.en](https://huggingface.co/onnx-community/distil-small.en) is an English-only 166M parameter option for local transcription. Select a multilingual Whisper model for German or other languages. Download time, memory use and throughput depend on the device. The browser can start translating during transcription with an already installed language pair in automatic or browser mode. Results are reused only for matching source text and languages.
 
+### Multilingual model choices
+
+- **Whisper Large v2** and **Whisper Large v3** use quantized encoder and decoder weights. Both need substantial memory. On phones, start with multilingual Tiny or Base. The models ending in .en are English-only.
+- **OPUS Germanic** supports direct translation between German, English, Dutch, Afrikaans, Yiddish, Luxembourgish, Swedish, Danish, Norwegian and Icelandic. **OPUS West Germanic** covers the first six. **OPUS Baltic → English** handles Lithuanian and Latvian.
+- **mBART-50** works across supported language pairs using model-specific language tags. This is a large download. [Review upstream terms](https://huggingface.co/facebook/mbart-large-50-many-to-many-mmt) before use.
+- **NLLB-200** now maps 25 additional picker languages, including Swahili, Tamil, Urdu, Welsh and Serbian. Its non-commercial license still applies. Hosted service coverage varies.
+
 ### Provider reference
 
 Public documentation rechecked **2026-11-18**. This is a dated research snapshot, not a promise of account eligibility, production capacity, current model availability, or browser connectivity. No paid inference, account creation or real credentialed entitlement checks were made. Anonymous model GET/OPTIONS probes are not authenticated inference verification.

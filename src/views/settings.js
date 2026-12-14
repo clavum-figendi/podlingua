@@ -123,7 +123,7 @@ function render() {
       ${group('translate', 'Translation', engine('translation'))}
       ${group('device', 'On-device models', html`${modelList()}${toggle('set-offline-only', prefs.offlineOnly, 'Use downloaded models only', 'Never contacts model hosts; missing models fail.')}<p class="fineprint">Models come from Hugging Face; sizes depend on your device (GPU builds are larger). Browser storage may evict them. NLLB-200 is licensed for non-commercial use only. Cohere Transcribe 2 Nano is experimental.</p>`)}
       ${group('globe', 'Service guide', guide())}
-      ${group('cpu', 'Processing limits', html`<div class="grid-2">${field('Max upload (MB)', html`<input type="number" min="1" max="2000" value="${prefs.maxUploadMB}" data-change="set-pref-number" data-key="maxUploadMB">`)}${field('Timeout (s)', html`<input type="number" min="1" max="7200" value="${prefs.timeoutSeconds}" data-change="set-pref-number" data-key="timeoutSeconds">`)}</div>`)}
+      ${group('cpu', 'Processing limits', html`<div class="grid-2">${field('Max upload (MiB)', html`<input type="number" min="1" max="2000" value="${prefs.maxUploadMB}" data-change="set-pref-number" data-key="maxUploadMB">`)}${field('Timeout (s)', html`<input type="number" min="1" max="7200" value="${prefs.timeoutSeconds}" data-change="set-pref-number" data-key="timeoutSeconds">`)}</div>`)}
       ${group('refresh', 'Library automation', html`
         <div class="grid-2">
           ${field('Refresh shows every', html`<select data-change="set-number" data-key="refreshMinutes">${[[0, 'Manually'], [30, '30 min'], [60, '1 hour'], [180, '3 hours'], [720, '12 hours'], [1440, 'Day']].map(([v, t]) => html`<option value="${v}" ${(st.refreshMinutes || 0) === v ? 'selected' : ''}>${t}</option>`)}</select>`)}

@@ -1,3 +1,4 @@
+import {wavBytes, checkAudioBudget} from './audio-budget.js';
 import {mixChannels,validateAudioDuration} from './audio-worker.js';
 import {readProviderJSON, providerError} from './provider-http.js';
 import {translationScheduler, asrScheduler} from './provider-scheduler.js';
@@ -142,7 +143,7 @@ export async function transcribe(file,config,opts={}) {
   let local;
   try {
     operation.signal.throwIfAborted();
-    if(file.size>maxUpload*1024*1024)throw new Error('Audio file exceeds your upload/input budget.');
+    checkAudioBudget(file.size,maxUpload*1024*1024);
     if(['deepgram','assemblyai','gladia','speechmatics'].includes(c.provider)) {
       onProgress({status:'uploading'});
       const data=await nativeASR(file,c,operation.signal,onProgress);
@@ -565,7 +566,7 @@ export async function* pcmChunks(file,seconds,signal,maxBytes,{uploadBudget=Infi
   for await(const piece of decodePieces(file,signal,maxBytes)){
     let pcm=piece.pcm;
     if(carry){const merged=new Float32Array(carry.length+pcm.length);merged.set(carry);merged.set(pcm,carry.length);pcm=merged;carry=null;}
-    if(Number.isFinite(uploadBudget)&&Number.isFinite(piece.duration)&&!uploaded&&piece.duration*32000>uploadBudget)throw new Error('Decoded WAV chunks exceed your total upload budget. Increase the budget explicitly or shorten the audio. No requests sent.');
+    if (!uploaded) checkAudioBudget(wavBytes(piece.duration, seconds, firstMinute), uploadBudget);
     // A short first upload reduces time to first text. Reuse the same quiet
     // cut logic and keep subsequent uploads at the provider's normal size.
     const first = firstMinute && !start && seconds > 60 && pcm.length > 120 * 16000
@@ -576,9 +577,10 @@ export async function* pcmChunks(file,seconds,signal,maxBytes,{uploadBudget=Infi
       chunks.unshift(first);
     }
     const hold=piece.last?0:1,total=Number.isFinite(piece.duration)?piece.duration:piece.last?start+pcm.length/16000:NaN;
-    if(piece.last && Number.isFinite(uploadBudget) && !Number.isFinite(piece.duration) && pcm.length*2+chunks.length*44>uploadBudget-uploaded)throw new Error('Decoded WAV chunks exceed your total upload budget. Increase the budget explicitly or shorten the audio. No requests sent.');
+    if (piece.last) checkAudioBudget(uploaded + pcm.length*2 + chunks.length*44, uploadBudget, uploaded > 0);
     for(let i=0;i<chunks.length-hold;i++){
       const offset=start+chunks[i].offset;
+      checkAudioBudget(uploaded + chunks[i].pcm.length*2 + 44, uploadBudget, uploaded > 0);
       uploaded+=chunks[i].pcm.length*2+44;
       yield {offset,pcm:chunks[i].pcm,pieceEnd:i===chunks.length-hold-1,progress:total>0?Math.min(99,Math.round(offset/total*100)):null};
     }
@@ -587,7 +589,7 @@ export async function* pcmChunks(file,seconds,signal,maxBytes,{uploadBudget=Infi
   }
 }
 async function* joinChunks(first,rest){try{yield* first;yield* rest;}finally{await rest.return?.();}}
-function audioDuration(file,signal){
+export function audioDuration(file,signal){
   return new Promise((resolve,reject)=>{
     const audio=new Audio(),url=URL.createObjectURL(file);
     const finish=(error,value)=>{clearTimeout(timer);signal.removeEventListener('abort',abort);audio.onloadedmetadata=null;audio.onerror=null;audio.removeAttribute('src');audio.load();URL.revokeObjectURL(url);error?reject(error):resolve(value);};

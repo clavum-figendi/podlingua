@@ -19,7 +19,7 @@ async function run(mode, action) {
     tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
-const FIELDS = ['id', 'chain', 'episodeId', 'title', 'kind', 'status', 'error', 'code', 'resume'];
+const FIELDS = ['id', 'chain', 'episodeId', 'title', 'kind', 'status', 'error', 'code', 'requiredMB', 'resume'];
 /** Persistable copy: secrets and transient progress are dropped. */
 export const storable = job => ({...Object.fromEntries(FIELDS.filter(k => job[k] !== undefined).map(k => [k, job[k]])), config: job.config ? Object.fromEntries(Object.entries(job.config).filter(([k]) => k !== 'key')) : undefined});
 /** Work that was running or waiting when the page closed comes back as stopped, never running. */

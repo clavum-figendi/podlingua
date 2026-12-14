@@ -50,7 +50,7 @@ export function cancel(episodeId) {
   emit();
 }
 
-export function retry(jobId) {
+export function retry(jobId, approvedLimit) {
   const failed = jobs.find(j => j.id === jobId);
   if (!failed || !['error','cancelled'].includes(failed.status) || activeJob(failed.episodeId)) return;
   const rest = jobs.filter(j => j.chain === failed.chain && (j === failed || (j.status === 'cancelled' && jobs.indexOf(j) > jobs.indexOf(failed))));
@@ -60,6 +60,8 @@ export function retry(jobId) {
     // Retain the originally approved destination/model/languages, but allow a
     // corrected session key for that exact scope and same-model budget tuning.
     const budgets=current.provider===config.provider && current.endpoint===config.endpoint && current.model===config.model ? Object.fromEntries(['maxOutputTokens','batchCharacters','requestIntervalMs'].filter(k=>current[k]!==undefined).map(k=>[k,current[k]])) : {};
+    if (kind === 'asr' && failed.code === 'AUDIO_BUDGET' && Number.isInteger(approvedLimit) &&
+        approvedLimit >= failed.requiredMB && approvedLimit <= 2000) budgets.maxUploadMB = approvedLimit;
     return {kind,resume,config:{...config,...budgets,key:getKey(scope,config)}};
   }));
 }
@@ -142,6 +144,7 @@ async function pump() {
     job.status = controller.signal.aborted ? 'cancelled' : 'error';
     job.error = controller.signal.aborted ? 'Cancelled. Work already accepted by an online service may still be billed.' : error.message;
     job.code = error.code;
+    if (error.code === 'AUDIO_BUDGET') job.requiredMB = error.requiredMB;
     for (const j of jobs) if (j.chain === job.chain && j.status === 'queued') j.status = 'cancelled';
     if (error.code === 'MEDIA_NETWORK_BLOCKED') blockedHandler(job.episodeId);
   } finally {

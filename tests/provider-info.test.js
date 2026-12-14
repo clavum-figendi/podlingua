@@ -56,7 +56,9 @@ test('worker picks weight formats per model and passes the right language argume
   await executeInference({task: 'translate', model: 'Xenova/opus-mt-en-zh', texts: ['Hello'], source: 'en', target: 'zh-TW'}, {pipelineFactory});
   await executeInference({task: 'translate', model: 'Xenova/m2m100_418M', texts: ['Hello'], source: 'en-US', target: 'pt-BR'}, {pipelineFactory});
   assert.deepEqual(calls, [['Xenova/nllb-200-distilled-600M', 'Hello', 'eng_Latn', 'zho_Hant'], ['Xenova/opus-mt-en-zh', '>>cmn_Hant<< Hello', undefined, undefined], ['Xenova/m2m100_418M', 'Hello', 'en', 'pt']]);
-  await assert.rejects(executeInference({task: 'translate', model: 'Xenova/nllb-200-distilled-600M', texts: ['Hello'], source: 'en', target: 'sw'}, {pipelineFactory}), /NLLB-200 is not set up/);
+  await executeInference({task: 'translate', model: 'Xenova/nllb-200-distilled-600M', texts: ['Hello'], source: 'en', target: 'sw'}, {pipelineFactory});
+  assert.equal(calls.at(-1)[3], 'swh_Latn');
+  await assert.rejects(executeInference({task: 'translate', model: 'Xenova/nllb-200-distilled-600M', texts: ['Hello'], source: 'en', target: 'xx'}, {pipelineFactory}), /NLLB-200 is not set up/);
 });
 
 test('free labels, diarization and unsupported extras cannot imply integration', async () => {

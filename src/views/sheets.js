@@ -1,3 +1,4 @@
+import {episodeBudget} from '../audio-budget.js';
 import {relayLabel} from '../relay-pool.js';
 import {html, on, clock, duration, shortDate, plainText, safeHref, pickFiles, downloadBlob, go} from '../ui/dom.js';
 import {icon} from '../ui/icons.js';
@@ -8,13 +9,13 @@ import * as library from '../services/library.js';
 import {jobs, enqueue, cancel, retry, dismiss, activeJob, failedJob, jobLabel, resumable} from '../services/jobs.js';
 import {prefs, savePrefs, engineConfig, providers, providerOf, setProvider, getKey, setKey, keyRemembered, rememberKey, keysRememberable, allowCloud, AUTO_MODEL, LANGUAGES, languageName, resolveLocalTranslationModel} from '../services/prefs.js';
 import {startOpenRouterSignIn} from '../services/openrouter-auth.js';
-import {LOCAL_MODELS, LOCAL_MODEL_BY_ID, supportsOpus, nllbCode} from '../local-models.js';
+import {LOCAL_MODELS, LOCAL_MODEL_BY_ID, supportsOpus, nllbCode, mbartCode} from '../local-models.js';
 import {loadPuter, signInPuter, signOutPuter, puterSignedIn, puterLoaded} from '../puter-client.js';
 import {prewarmBuiltinTranslator, unknownLanguage, textDetectionAvailable} from '../browser-ai.js';
 import {player, media, load, removeBookmark} from '../services/player.js';
 import {episodeShare} from '../episode-sharing.js';
 import {fetchRelayAudio, supportsAudioRelay, AUDIO_RELAY_ENDPOINT} from '../audio-relay-client.js';
-import {BUILTIN_MODEL, needsDeepLRelay} from '../engines.js';
+import {audioDuration, BUILTIN_MODEL, needsDeepLRelay} from '../engines.js';
 import {providerModelControls, modelReady} from './provider-controls.js';
 
 const close = html`<button type="button" class="icon-btn sheet-close" data-act="sheet-close" aria-label="Close">${icon('close')}</button>`;
@@ -24,6 +25,9 @@ export const languageSelect = (name, value, withAuto = false, label = '') => htm
 /* ---------- Episode ---------- */
 let episodeId = null;
 export function openEpisode(id) { episodeId = id; openSheet(renderEpisode); }
+// Also recognize jobs persisted by releases before structured limit errors.
+const budgetFailure = job => job?.kind === 'asr' && (job.code === 'AUDIO_BUDGET' ||
+  /^(Decoded WAV chunks exceed your total upload budget|Audio file exceeds your upload\/input budget)/.test(job.error));
 function step(e, kind) {
   const job = activeJob(e.id), failed = failedJob(e.id), done = kind === 'asr' ? !!e.doc : !!e.doc?.targetLanguage;
   const working = job && (kind === 'asr' ? ['download', 'publisher', 'asr'] : ['translate']).includes(job.kind);
@@ -32,7 +36,7 @@ function step(e, kind) {
     <span class="step-icon">${working ? ring(job.status === 'running' ? job.progress : 0) : icon(done ? 'check' : kind === 'asr' ? 'transcript' : 'translate')}</span>
     <span class="step-text"><strong>${label}</strong><small>${working ? `${jobLabel(job)}${job.message ? ' · ' + job.message : ''}` : done ? (kind === 'asr' ? `${e.doc.segments.length} lines · ${languageName(e.doc.language)}` : languageName(e.doc.targetLanguage)) : failed && (kind === 'asr') === (failed.kind !== 'translate') ? failed.error : kind === 'translate' && !e.doc ? 'Needs a transcript' : 'Not yet'}</small></span>
     ${working ? html`<button type="button" class="btn small ghost" data-act="job-cancel" data-id="${e.id}">Cancel</button>`
-      : html`${failed && (kind === 'asr') === (failed.kind === 'asr') && resumable(failed) ? html`<button type="button" class="btn small" data-act="job-retry" data-id="${failed.id}" title="Resume with original provider, model and languages">Resume</button>` : ''}<button type="button" class="btn small ${done ? 'ghost' : ''}" data-act="process" data-id="${e.id}" data-kind="${kind}" ${kind === 'translate' && !e.doc ? 'disabled' : ''}>${done ? 'Redo' : kind === 'asr' ? 'Create' : 'Translate'}</button>`}
+      : html`${failed && (kind === 'asr') === (failed.kind === 'asr') && resumable(failed) ? html`<button type="button" class="btn small" data-act="job-retry" data-id="${failed.id}" title="Resume with original provider, model and languages">Resume</button>` : ''}<button type="button" class="btn small ${done ? 'ghost' : ''}" data-act="process" data-id="${e.id}" data-kind="${kind}" ${kind === 'translate' && !e.doc ? 'disabled' : ''}>${done ? 'Redo' : kind === 'asr' && budgetFailure(failed) ? 'Adjust limit' : kind === 'asr' ? 'Create' : 'Translate'}</button>`}
   </div>`;
 }
 function renderEpisode() {
@@ -102,13 +106,27 @@ export function openProcess(id, kind = 'asr') {
   if (!e) return;
   const feedLanguage = String(feedOf(e)?.language || '').toLowerCase().split('-')[0];
   Object.assign(flow, {
-    id, kind, relayConsent: false, firstMinute: false,
+    id, kind, relayConsent: false, firstMinute: false, allowance: 0,
     source: e.doc?.language && !['auto', 'unknown', 'und'].includes(e.doc.language) ? e.doc.language : prefs.source !== 'auto' ? prefs.source : LANGUAGES.includes(feedLanguage) ? feedLanguage : 'auto',
     target: prefs.target, translate: true,
     publisher: kind === 'asr' && !!e.transcripts?.length,
   });
   if (flow.target === flow.source) flow.target = LANGUAGES.find(code => code !== flow.source && code === String(navigator.language).split('-')[0]) || (flow.source === 'en' ? 'fr' : 'en');
-  openSheet(renderProcess);
+  flow.duration = player.id === id && Number.isFinite(media.duration) ? media.duration : e.duration;
+  const controller = new AbortController();
+  flow.metadata?.abort();
+  flow.metadata = controller;
+  openSheet(renderProcess, {onClose: () => controller.abort()});
+  if (kind === 'asr' && e.audio && !(player.id === id && Number.isFinite(media.duration))) {
+    // An imported recording may have no duration. Read only the local metadata.
+    audioDuration(e.audio, controller.signal).then(seconds => {
+      if (!controller.signal.aborted && flow.id === id && Number.isFinite(seconds) && seconds > 0 && seconds !== flow.duration) {
+        flow.duration = seconds;
+        flow.allowance = 0;
+        refreshSheet();
+      }
+    }).catch(() => {}); // Some formats only report a duration when decoded.
+  }
 }
 let puterRequested = false, puterFailure = '';
 /** Loads Puter's SDK as soon as Puter is chosen, so the later sign-in click can open its window at once. */
@@ -119,7 +137,9 @@ function preloadPuter() {
 /** True when the chosen on-device speech model has a fixed language list that lacks the selected spoken language. */
 const unsupportedSpeech = () => { const languages = LOCAL_MODEL_BY_ID.get(prefs.asr.model)?.languages; return Boolean(languages) && flow.source !== 'auto' && !languages.includes(flow.source.toLowerCase().split('-')[0]); };
 function compatibleTranslation(model) {
-  if (!model || flow.source === 'auto') return true;
+  if (!model) return true;
+  if (model.runner === 'mbart') return !!(mbartCode(flow.target) && (flow.source === 'auto' || mbartCode(flow.source)));
+  if (flow.source === 'auto') return true;
   if (model.runner === 'opus') return supportsOpus(model, flow.source, flow.target);
   if (model.runner === 'nllb') return !!(nllbCode(flow.source) && nllbCode(flow.target));
   return true;
@@ -131,7 +151,7 @@ function translationPicker() {
   return html`<select data-change="flow-local-translation" aria-label="On-device translation model">
     <option value="${AUTO_MODEL}" ${selected === AUTO_MODEL ? 'selected' : ''}>Best for the language pair</option>
     ${'Translator' in globalThis || selected === BUILTIN_MODEL ? html`<option value="${BUILTIN_MODEL}" ${selected === BUILTIN_MODEL ? 'selected' : ''}>Browser built-in</option>` : ''}
-    ${models.map(m => html`<option value="${m.id}" ${selected === m.id ? 'selected' : ''} ${compatibleTranslation(m) ? '' : 'disabled'}>${m.name}${m.runner === 'nllb' ? ' · non-commercial only' : ''}</option>`)}
+    ${models.map(m => html`<option value="${m.id}" ${selected === m.id ? 'selected' : ''} ${compatibleTranslation(m) ? '' : 'disabled'}>${m.name}${m.runner === 'mbart' ? ' · high memory' : ''}${m.runner === 'nllb' ? ' · non-commercial only' : ''}</option>`)}
   </select>
   ${!compatibleTranslation(LOCAL_MODEL_BY_ID.get(selected)) ? html`<p class="hint warn" role="alert">Choose a translation model that supports this language pair.</p>` : ''}`;
 }
@@ -162,6 +182,12 @@ function engineChoice(kind) {
   ${getKey(kind) && !keyless && keysRememberable ? html`<label class="check"><input type="checkbox" data-change="flow-remember-key" data-kind="${kind}" ${keyRemembered(kind) ? 'checked' : ''}>Remember this key on this device</label>` : ''}
   ${kind === 'translation' ? providerModelControls(kind) : ''}`}`;
 }
+function currentBudget(e) {
+  const failed = failedJob(e.id), provider = providerOf('asr').id;
+  const measured = failed?.code === 'AUDIO_BUDGET' && failed.config?.provider === provider ? failed.requiredMB : 0;
+  return episodeBudget({duration:flow.duration, audio:e.audio}, provider, prefs.maxUploadMB, measured);
+}
+
 function renderProcess() {
   const e = store.byId.get(flow.id);
   if (!e) return close;
@@ -174,13 +200,14 @@ function renderProcess() {
   const detectable = (flow.kind === 'asr' && !flow.publisher) || textDetectionAvailable() || (flow.kind === 'translate' && !unknownLanguage(e.doc?.language));
   const sourceMissing = doTranslate && trLocal && flow.source === 'auto' && !detectable;
   // The uploaded WAVs can be substantially larger than the compressed file.
-  // Feed durations are estimates, so only the decoder enforces the actual cap.
+  // The decoder also enforces the cap when the feed duration is missing or inaccurate.
   const chunked = flow.kind === 'asr' && !flow.publisher && ['openai', 'groq', 'custom', 'together'].includes(providerOf('asr').id);
-  const wavMB = chunked
-    ? Math.ceil(Number(e.duration) * 32000 / 1048576) : 0;
+  const speech = flow.kind === 'asr' && !flow.publisher;
+  const budget = currentBudget(e);
+  const needsBudget = speech && budget.over && (budget.estimate > 2000 || flow.allowance !== budget.suggested);
   const unsupported = (flow.kind === 'asr' && !flow.publisher && asrLocal && unsupportedSpeech())
     || (doTranslate && trLocal && !compatibleTranslation(LOCAL_MODEL_BY_ID.get(prefs.translation.model)));
-  const blocked = unsupported || (needsAudio && !e.audioUrl) || sourceMissing || (flow.kind === 'translate' && !e.doc) || (relayRequired && !flow.relayConsent) || (doTranslate && !modelReady('translation'));
+  const blocked = needsBudget || unsupported || (needsAudio && !e.audioUrl) || sourceMissing || (flow.kind === 'translate' && !e.doc) || (relayRequired && !flow.relayConsent) || (doTranslate && !modelReady('translation'));
   const steps = [
     ...(needsAudio ? [['download', 'Get audio']] : []),
     ...(flow.kind === 'asr' ? [[flow.publisher ? 'transcript' : 'wave', flow.publisher ? 'Publisher transcript' : 'Transcribe']] : []),
@@ -195,6 +222,7 @@ function renderProcess() {
   return html`${close}
     <h2 class="sheet-title">${icon(flow.kind === 'asr' ? 'transcript' : 'translate')}${flow.kind === 'asr' ? 'Read along' : 'Translate'}</h2>
     <div class="mini-ep">${cover(coverOf(e), showTitle(e) || e.title, 'sm')}<span><strong>${e.title}</strong><small>${showTitle(e)}</small></span></div>
+    ${e.doc && !job ? html`<button type="button" class="btn small ghost" data-act="process" data-kind="${flow.kind === 'translate' ? 'asr' : 'translate'}" data-id="${e.id}">${flow.kind === 'translate' ? 'Change transcription settings' : 'Translate existing transcript'}</button>` : ''}
     <div class="lang-pair">
       <label class="lang">${icon('wave')}<span class="sr">Spoken language</span>${languageSelect('flow-source', flow.source, true, 'Spoken language')}</label>
       ${flow.kind === 'asr' ? html`<button type="button" class="pair-link ${flow.translate ? 'on' : ''}" data-act="flow-translate" aria-pressed="${String(Boolean(flow.translate))}" title="${flow.translate ? 'Also translate' : 'Transcript only'}">${icon('right')}</button>` : html`<span class="pair-link on">${icon('right')}</span>`}
@@ -206,8 +234,12 @@ function renderProcess() {
       <label class="${flow.publisher ? '' : 'on'}"><input type="radio" name="words" value="speech" data-change="flow-words" ${flow.publisher ? '' : 'checked'}>${icon('wave')}<span><strong>Speech recognition</strong><small>From the audio</small></span></label>
     </div>` : ''}
     ${flow.kind === 'asr' && !flow.publisher ? html`<h3 class="mini-heading">Transcribe on</h3>${engineChoice('asr')}` : ''}
-    ${chunked && (!e.duration || e.duration > 120) ? switchControl('flow-first-minute', flow.firstMinute, 'Transcribe the first minute sooner', 'Send a short first chunk, then use normal batches. This can add a billable request.') : ''}
-    ${wavMB > prefs.maxUploadMB ? html`<p class="hint warn">${icon('alert')}<span>About ${wavMB} MB of WAV audio would exceed your ${prefs.maxUploadMB} MB upload limit. Choose This device or adjust Settings › Advanced › Processing limits.</span></p>` : ''}
+    ${chunked && (!flow.duration || flow.duration > 120) ? switchControl('flow-first-minute', flow.firstMinute, 'Transcribe the first minute sooner', 'Send a short first chunk, then use normal batches. This can add a billable request.') : ''}
+    ${speech && budget.over ? html`<div class="callout episode-budget">
+      <strong>${budget.decoded ? 'Decoded WAV' : 'Audio file'} · about ${budget.estimate} MiB</strong>
+      <p class="small">${budget.decoded ? 'Decoding expands compressed audio. ' : ''}Your limit is ${prefs.maxUploadMB} MiB.${asrLocal ? ' Audio stays on this device.' : ' Choose This device to avoid uploading audio.'}</p>
+      ${budget.estimate <= 2000 ? switchControl('flow-budget', flow.allowance === budget.suggested, 'Allow ' + budget.suggested + ' MiB for this episode only', 'Your default limit stays the same.') : html`<p>Use a shorter recording or a different processing method.</p>`}
+    </div>` : ''}
     ${doTranslate ? html`<h3 class="mini-heading">Translate on</h3>${engineChoice('translation')}` : ''}
     ${relayRequired ? html`<div class="callout"><strong>DeepL needs a browser relay</strong><p class="small">DeepL blocks direct browser calls. Podlingua's Cloudflare receives the text and your DeepL API key, forwards them only to DeepL, and does not store them. Your DeepL API allowance applies; no automatic retry or provider switch.</p><label class="check"><input type="checkbox" data-change="flow-relay-consent" ${flow.relayConsent ? 'checked' : ''}>Allow DeepL relay for this operation</label></div>` : ''}
     <ol class="pipeline" aria-label="Steps">${steps.map(([glyph, label]) => html`<li>${icon(glyph)}<span>${label}</span></li>`)}</ol>
@@ -231,7 +263,7 @@ function processSteps(e) {
     if (flow.publisher) steps.push({kind: 'publisher'});
     else {
       if (!e.audio) steps.push({kind: 'download'});
-      steps.push({kind: 'asr', config: engineConfig('asr', {source, firstMinute: flow.firstMinute, allowDownload: true, allowCloud: cloud('asr')})});
+      steps.push({kind: 'asr', config: engineConfig('asr', {source, firstMinute: flow.firstMinute, maxUploadMB: flow.allowance || prefs.maxUploadMB, allowDownload: true, allowCloud: cloud('asr')})});
     }
   }
   if (doTranslate) {
@@ -392,7 +424,22 @@ on('click', {
   'puter-retry': () => { puterFailure = ''; if (!puterLoaded()) preloadPuter(); refreshSheet(); },
   'puter-signout': () => { signOutPuter(); refreshSheet(); toast('Signed out of Puter'); },
   'job-cancel': el => cancel(el.dataset.id),
-  'job-retry': el => retry(el.dataset.id),
+  'job-retry': async el => {
+    const job = jobs.find(j => j.id === el.dataset.id);
+    if (budgetFailure(job)) {
+      const episode = store.byId.get(job.episodeId);
+      if (episode && resumable(job) && job.requiredMB && job.requiredMB <= 2000) {
+        const {suggested} = episodeBudget(episode, job.config.provider, job.config.maxUploadMB, job.requiredMB);
+        if (await ask('Resume with a larger allowance?', {
+          detail: `Allow ${suggested} MiB for this recording only. Continue with ${job.config.provider} from the saved checkpoint. Your default stays the same.`,
+          confirm: 'Allow and resume',
+        })) retry(job.id, suggested);
+        return;
+      }
+      return openProcess(job.episodeId, 'asr');
+    }
+    retry(el.dataset.id);
+  },
   'job-dismiss': el => dismiss(el.dataset.id),
   'job-help': el => openAudioHelp(el.dataset.id),
   'relay-start': async () => {
@@ -431,6 +478,10 @@ on('click', {
   'share-file': () => { const e = store.byId.get(share.id); const ext = (e.audio.type.split('/')[1] || 'bin').replace('mpeg', 'mp3').replace('x-', ''); downloadBlob(e.audio, e.audio.name || `${e.title.replace(/[\\/:*?"<>|]/g, '_')}.${ext}`); },
 });
 on('change', {
+  'flow-budget': el => {
+    flow.allowance = el.checked ? currentBudget(store.byId.get(flow.id)).suggested : 0;
+    refreshSheet();
+  },
   'flow-first-minute': el => { flow.firstMinute = el.checked; },
   'flow-source': el => { flow.source = el.value; refreshSheet(); },
   'flow-target': el => { flow.target = el.value; if (flow.kind === 'asr') flow.translate = true; refreshSheet(); },
@@ -440,8 +491,8 @@ on('change', {
   'flow-remember-key': el => { rememberKey(el.dataset.kind, el.checked); refreshSheet(); },
   'flow-local-translation': el => { savePrefs({translation: {model: el.value}}); refreshSheet(); },
   'flow-local-model': el => { savePrefs({asr: {model: el.value}}); refreshSheet(); },
-  'flow-engine': el => { const kind = el.dataset.kind; if (kind === 'asr') flow.firstMinute = false; flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
-  'flow-provider': el => { if (el.dataset.kind === 'asr') flow.firstMinute = false; flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
+  'flow-engine': el => { const kind = el.dataset.kind; if (kind === 'asr') { flow.firstMinute = false; flow.allowance = 0; } flow.relayConsent = false; setProvider(kind, el.value === 'local' ? 'local' : prefs[`${kind}Hosted`] || (kind === 'asr' ? 'groq' : 'openrouter')); refreshSheet(); },
+  'flow-provider': el => { if (el.dataset.kind === 'asr') { flow.firstMinute = false; flow.allowance = 0; } flow.relayConsent = false; setProvider(el.dataset.kind, el.value); savePrefs({[`${el.dataset.kind}Hosted`]: el.value}); refreshSheet(); },
   'share-time': el => { share.withTime = el.checked; refreshSheet(); },
 });
 on('input', {'flow-key': el => setKey(el.dataset.kind, el.value)});
