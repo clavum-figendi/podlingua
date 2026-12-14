@@ -37,6 +37,11 @@ for (const scheme of ['light', 'dark']) test(`no serious accessibility violation
   await page.locator('[data-act="lookup-save"]').click();
   await page.waitForTimeout(300);
   found.reader = await violations(page);
+  await page.locator('[data-act="lookup-close"]').click();
+  await page.locator('.reader-top [data-act="reader-search"]').click();
+  await page.locator('#reader-q').fill('market');
+  await expect(page.locator('#find-count')).toHaveText('1 of 1');
+  found.search = await violations(page);
   await page.goto('/podlingua/#/words');
   await page.locator('.word').waitFor();
   found.words = await violations(page);
@@ -45,5 +50,5 @@ for (const scheme of ['light', 'dark']) test(`no serious accessibility violation
   await page.locator('.flash-answer').waitFor();
   await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== 'running'));
   found.review = await violations(page);
-  expect(found).toEqual({reader: [], words: [], review: []});
+  expect(found).toEqual({reader: [], search: [], words: [], review: []});
 });

@@ -85,11 +85,11 @@ export function searchTranscripts(episodes, query, limit = 30) {
   if (q.length < 3) return hits;
   for (const e of episodes) {
     if (!e.doc?.segments) continue;
-    for (const s of e.doc.segments) {
+    for (const [line, s] of e.doc.segments.entries()) {
       let side = 'text', at = s.text.toLocaleLowerCase().indexOf(q);
       if (at < 0 && s.translation) { side = 'translation'; at = s.translation.toLocaleLowerCase().indexOf(q); }
       if (at < 0) continue;
-      hits.push({id: e.id, title: e.title, start: s.start, text: s.text, translation: s.translation || '', side, at, length: q.length});
+      hits.push({id: e.id, line, title: e.title, start: s.start, text: s.text, translation: s.translation || '', side, at, length: q.length});
       if (hits.length >= limit) return hits;
     }
   }
@@ -134,18 +134,42 @@ export function exportTranscript(input, format = 'json') {
   const cues = doc.segments.map((s,i)=>`${i+1}\n${stamp(s.start,format === 'srt' ? ',' : '.')} --> ${stamp(s.end,format === 'srt' ? ',' : '.')}\n${s.speaker ? s.speaker+': ' : ''}${s.text.replace(/\n\s*\n/g,'\n')}${s.translation ? '\n'+s.translation.replace(/\n\s*\n/g,'\n') : ''}`).join('\n\n');
   return (format === 'vtt' ? 'WEBVTT\n\n' : '') + cues + '\n';
 }
+// Transcript arrays are replaced on edits. Prefix maxima let us skip expired
+// cues even when multiple speakers overlap or the playhead moves backwards.
+const endIndexes = new WeakMap();
 export function activeSegments(doc, position) {
   if (!Number.isFinite(position) || position < 0) return [];
+  const {segments} = doc;
+  let ends = endIndexes.get(segments);
+  if (!ends || ends.length !== segments.length) {
+    ends = new Float64Array(segments.length);
+    let max = 0;
+    for (let i = 0; i < segments.length; i++) ends[i] = max = Math.max(max, segments[i].end);
+    endIndexes.set(segments, ends);
+  }
+  let lo = 0, hi = ends.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ends[mid] <= position) lo = mid + 1;
+    else hi = mid;
+  }
   const active = [];
-  for (let i=0; i < doc.segments.length; i++) {
+  for (let i = lo; i < segments.length; i++) {
     const s = doc.segments[i];
     if (s.start > position) break;
     if (position < s.end) active.push(i);
   }
   return active;
 }
+const segmenters = new Map();
 export function tokenize(text, language = 'auto') {
   let locale;
   try { locale = language === 'auto' ? undefined : Intl.getCanonicalLocales(language)[0]; } catch { locale = undefined; }
-  return [...new Intl.Segmenter(locale,{granularity:'word'}).segment(text)].map(s=>({text:s.segment,isWord:s.isWordLike,index:s.index}));
+  let segmenter = segmenters.get(locale);
+  if (!segmenter) {
+    segmenter = new Intl.Segmenter(locale, {granularity: 'word'});
+    if (segmenters.size >= 8) segmenters.clear();
+    segmenters.set(locale, segmenter);
+  }
+  return [...segmenter.segment(text)].map(s=>({text:s.segment,isWord:s.isWordLike,index:s.index}));
 }

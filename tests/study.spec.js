@@ -109,3 +109,33 @@ test('Discover shows charts from where the listening language is spoken, with a 
   await expect(page.getByRole('heading', {name: 'Top in United States'})).toBeVisible();
   expect(charts).toEqual(['fr', 'us']);
 });
+
+test('Find navigates bilingual lines without losing revealed translations or moving playback', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await openTranslatedEpisode(page);
+  await page.locator('[data-act="reader-hide-translation"]').click();
+  const revealed = page.locator('#transcript .seg').nth(1).locator('.tr');
+  await revealed.click();
+  await page.keyboard.press('f');
+  const search = page.getByRole('searchbox', {name: 'Find in transcript'});
+  await expect(search).toBeFocused();
+  await search.fill('THE');
+  await expect(page.locator('#find-count')).toHaveText('1 of 3');
+  await search.press('Shift+Enter');
+  await expect(page.locator('.find-current')).toContainText('fraises');
+  await search.press('Enter');
+  await expect(page.locator('.find-current')).toContainText('Bonjour');
+  await page.getByRole('button', {name: 'Next match (Enter)'}).click();
+  await expect(page.locator('.find-current')).toContainText('marché');
+  await search.fill('no such phrase');
+  await expect(page.locator('#find-count')).toHaveText('No matches');
+  await expect(page.locator('.seg:visible')).toHaveCount(0);
+  expect(await page.locator('.reader-find').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await search.fill('marché');
+  await expect(page.locator('.seg:visible')).toHaveCount(1);
+  await search.press('Escape');
+  await expect(page.getByRole('button', {name: 'Find', exact: true})).toBeFocused();
+  await expect(page.locator('.seg:visible')).toHaveCount(3);
+  await expect(revealed).toHaveCSS('filter', 'none');
+  expect(await time(page)).toBe(0);
+});

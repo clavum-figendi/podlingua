@@ -629,3 +629,17 @@ kbd { display: inline-block; min-width: 2em; padding: 2px 8px; border: 1px solid
 .phrase mark { background: linear-gradient(var(--mark-bg), var(--mark-bg)) no-repeat 0 88% / 100% .55em; color: inherit; }
 .stat-link { text-decoration: none; color: inherit; }
 .stat-link:hover { border-color: var(--lagoon); }
+
+.reader-find { display: flex; flex: 1 0 100%; min-width: 0; align-items: center; gap: 4px; }
+.reader-find .filter-field { min-width: 0; max-width: none; }
+.reader-find input { min-width: 0; }
+#find-count { color: var(--ink-2); font-size: .875rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.seg.find-current, .seg.phrase-target { background: var(--lagoon-soft); outline: 2px solid var(--lagoon); outline-offset: 4px; border-radius: 6px; }
+@media (max-width: 480px) {
+  .reader-find { flex-wrap: wrap; }
+  .reader-find .filter-field { flex-basis: 100%; }
+  #find-count { margin-right: auto; }
+}
+@media (max-width: 760px) {
+  .lang-bar:has(.reader-find) > :not(.reader-find) { display: none; }
+}

@@ -1,4 +1,4 @@
-import {html, raw, esc, on, clock, downloadBlob, pickFiles} from '../ui/dom.js';
+import {html, esc, on, clock, downloadBlob, pickFiles} from '../ui/dom.js';
 import {icon} from '../ui/icons.js';
 import {cover, iconBtn, ring, empty, segmented, toggle as switchControl} from '../ui/parts.js';
 import {openSheet, closeSheet, toast} from '../ui/feedback.js';
@@ -42,26 +42,28 @@ function docSignature(doc) {
   if (sig) return sig;
   let h = 0x811c9dc5;
   const mix = text => { for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193); h = Math.imul(h ^ 0x1f, 0x01000193); };
-  for (const s of doc.segments) { mix(s.text); mix(s.translation ?? '\u0000'); mix(s.speaker ?? ''); h = Math.imul(h ^ Math.round(s.start * 100), 0x01000193); }
+  for (const s of doc.segments) {
+    mix(s.text); mix(s.translation ?? '\u0000'); mix(s.speaker ?? ''); mix(String(s.start)); mix(String(s.end));
+    for (const w of s.words || []) { mix(w.text); mix(String(w.start)); mix(String(w.end)); }
+  }
   sig = `${doc.segments.length}.${doc.language}.${doc.targetLanguage || ''}.${doc.translationProvider || ''}.${(h >>> 0).toString(36)}`;
   signatures.set(doc, sig);
   return sig;
 }
 function transcriptMarkup(e) {
-  const doc = e.doc, r = prefs.reader, q = ui.q.trim().toLocaleLowerCase();
-  const key = [e.id, docSignature(doc), r.layout, r.timestamps, r.speakers, q].join('|');
-  if (memo.key === key) return {key, markup: memo.markup};
+  const doc = e.doc, r = prefs.reader;
+  const key = [e.id, docSignature(doc), r.layout, r.timestamps, r.speakers].join('|');
+  if (memo.key === key) return memo;
   const tr = doc.targetLanguage, provider = doc.translationProvider;
   const credit = provider === 'google' ? '<a class="credit" href="https://translate.google.com" target="_blank" rel="noopener"><img src="./credits/google-translate/color-regular.png" alt="powered by Google Translate" height="16"></a>' : '';
   const markup = doc.segments.map((s, i) => {
-    if (q && !`${s.text} ${s.translation || ''} ${s.speaker || ''}`.toLocaleLowerCase().includes(q)) return '';
     return `<p class="seg" data-i="${i}">${r.timestamps ? `<button type="button" class="ts" data-act="seek" data-at="${s.start}" tabindex="-1">${clock(s.start)}</button>` : ''}`
       + `${r.speakers && s.speaker ? `<span class="spk">${esc(s.speaker)}</span>` : ''}`
       + `<span class="src" lang="${esc(doc.language)}" dir="auto">${sourceMarkup(s, doc.language)}</span>`
       + `${s.translation !== undefined ? `<span class="tr" lang="${esc(tr)}" dir="auto">${words(s.translation, tr, 'tr')}</span>` : ''}</p>`;
-  }).join('') || `<p class="muted center">Nothing matches “${esc(ui.q)}”.</p>`;
+  }).join('') || `<p class="muted center">No transcript lines.</p>`;
   memo = {key, markup: markup + credit};
-  return {key, markup: memo.markup};
+  return memo;
 }
 
 /* ---------- View ---------- */
@@ -89,7 +91,13 @@ function langBar(e) {
     <span class="grow"></span>
     <button type="button" class="chip study-chip ${prefs.reader.pauseLines ? 'on' : ''}" data-act="reader-pause-lines" aria-pressed="${String(prefs.reader.pauseLines)}" title="Pause after every line (L)">${icon('lines')}<span>Line by line</span></button>
     ${doc.targetLanguage ? html`<button type="button" class="chip study-chip ${prefs.reader.hideTranslation ? 'on' : ''}" data-act="reader-hide-translation" aria-pressed="${String(prefs.reader.hideTranslation)}" title="Hide translations until tapped (T)">${icon(prefs.reader.hideTranslation ? 'eyeOff' : 'eye')}<span>${prefs.reader.hideTranslation ? 'Translation hidden' : 'Hide translation'}</span></button>` : ''}
-    ${ui.search ? html`<label class="filter-field">${icon('search')}<input id="reader-q" type="search" value="${ui.q}" placeholder="Find in transcript" data-input="reader-q" aria-label="Find in transcript"></label>` : ''}
+    ${ui.search ? html`<div class="reader-find">
+      <label class="filter-field">${icon('search')}<input id="reader-q" type="search" value="${ui.q}" placeholder="Find in transcript" data-input="reader-q" aria-label="Find in transcript" aria-controls="transcript"></label>
+      <span id="find-count" role="status"></span>
+      ${iconBtn('up', 'Previous match (Shift+Enter)', 'find-prev')}
+      ${iconBtn('down', 'Next match (Enter)', 'find-next')}
+      ${iconBtn('close', 'Close search (Escape)', 'reader-search')}
+    </div>` : ''}
   </div>`;
 }
 
@@ -138,6 +146,10 @@ function transport(e) {
 function render() {
   const e = current();
   if (!e) return html`<div class="page">${empty('headphones', 'Nothing playing.', html`<a class="btn primary" href="#/library/new">${icon('library')}Open library</a>`)}</div>`;
+  if (ui.episode !== e.id || !e.doc) {
+    Object.assign(ui, {episode: e.id, search: false, q: '', follow: true});
+    study.line = study.heard = null;
+  }
   const t = markupOrEmpty(e);
   return html`<div class="reader layout-${prefs.reader.layout} ${prefs.reader.hideTranslation ? 'veil-tr' : ''}" style="--reader-size:${prefs.reader.size}px">
     <header class="reader-top">
@@ -156,7 +168,7 @@ function render() {
       <section class="read-pane ${e.doc ? '' : 'empty-pane'}">
         ${e.doc ? langBar(e) : ''}
         ${t}
-        ${e.doc && !ui.follow ? html`<button type="button" class="follow-pill" data-act="reader-follow">${icon('down')}Back to now</button>` : ''}
+        ${e.doc && (e.audio || e.audioUrl) && !ui.follow && !ui.search ? html`<button type="button" class="follow-pill" data-act="reader-follow">${icon('down')}Back to now</button>` : ''}
         ${ui.lookup ? lookupBubble() : ''}
       </section>
     </div>
@@ -164,8 +176,63 @@ function render() {
 }
 function markupOrEmpty(e) {
   if (!e.doc) return noTranscript(e);
-  const {key, markup} = transcriptMarkup(e);
-  return html`<div id="transcript" class="transcript" data-sig="${key}" tabindex="0">${raw(markup)}</div>`;
+  // The patcher preserves this subtree by signature. Parse its contents only
+  // on first mount or a real transcript change, never on transport updates.
+  const {key} = transcriptMarkup(e);
+  return html`<div id="transcript" class="transcript" data-sig="${key}" tabindex="0"></div>`;
+}
+
+const transcripts = new WeakMap();
+function mountTranscript() {
+  const box = document.querySelector('#transcript');
+  if (!box) return;
+  if (transcripts.get(box)?.key !== memo.key) {
+    box.innerHTML = memo.markup;
+    transcripts.set(box, {key: memo.key, rows: box.querySelectorAll('.seg'), active: [], query: '', hits: [], index: 0});
+    lastSeg = -1;
+  }
+  updateFind();
+  if (ui.jump != null) {
+    const row = transcripts.get(box).rows[ui.jump];
+    ui.jump = null;
+    if (row && !current().audio && !current().audioUrl) {
+      row.classList.add('phrase-target');
+      row.scrollIntoView({block: 'center', behavior: 'instant'});
+    }
+  }
+}
+
+function updateFind(step = 0) {
+  const box = document.querySelector('#transcript'), state = transcripts.get(box), doc = current()?.doc;
+  if (!state || !doc || ui.episode !== player.id || state.rows.length !== doc.segments.length) return;
+  const query = ui.q.trim().toLocaleLowerCase(), changed = query !== state.query;
+  if (changed || step) state.hits[state.index]?.classList.remove('find-current');
+  if (changed) {
+    state.query = query;
+    state.index = 0;
+    state.hits = [];
+    if (!state.fields) box.querySelector('.phrase-target')?.classList.remove('phrase-target');
+    // Build once on first search and reuse across keystrokes and position saves.
+    state.fields ??= doc.segments.map(s => [s.text, s.translation, s.speaker]
+      .filter(Boolean).map(value => value.toLocaleLowerCase()));
+    state.rows.forEach((row, i) => {
+      const hidden = !!query && !state.fields[i].some(value => value.includes(query));
+      if (hidden !== row.hidden) row.hidden = hidden;
+      if (query && !hidden) state.hits.push(row);
+    });
+    lastSeg = -1;
+  }
+  const count = state.hits.length;
+  if (count && (changed || step)) {
+    state.index = (state.index + step + count) % count;
+    const row = state.hits[state.index];
+    row.classList.add('find-current');
+    row.scrollIntoView({block: 'center', behavior: 'instant'});
+  }
+  const status = document.querySelector('#find-count');
+  if (!status) return;
+  status.textContent = !query ? '' : count ? `${state.index + 1} of ${count}` : 'No matches';
+  for (const button of document.querySelectorAll('.reader-find [data-act^="find-"]')) button.disabled = count < 2;
 }
 
 /* ---------- Live sync (no re-render on time updates) ---------- */
@@ -176,13 +243,21 @@ function tick(m) {
   if (!ui.scrubbing) { if (Number.isFinite(m.duration)) scrub.max = m.duration; scrub.value = m.currentTime; }
   document.querySelector('#t-now').textContent = clock(m.currentTime);
   document.querySelector('#t-left').textContent = '-' + clock((m.duration || 0) - m.currentTime);
-  const doc = current()?.doc, box = document.querySelector('#transcript');
-  if (!doc || !box) return;
+  const episode = current(), doc = episode?.doc, box = document.querySelector('#transcript');
+  if (!doc || !box || ui.episode !== player.id || (!episode.audio && !episode.audioUrl)) return;
   const t = m.currentTime, active = activeSegments(doc, t);
   autoPause(m, doc.segments, t);
-  for (const el of box.querySelectorAll('.seg.on')) if (!active.includes(Number(el.dataset.i))) { el.classList.remove('on'); for (const w of el.querySelectorAll('.heard,.now')) w.classList.remove('heard', 'now'); }
-  for (const i of active) box.querySelector(`.seg[data-i="${i}"]`)?.classList.add('on');
-  const i = active.at(-1) ?? -1, el = i >= 0 && box.querySelector(`.seg[data-i="${i}"]`);
+  const state = transcripts.get(box);
+  if (!state || state.rows.length !== doc.segments.length) return;
+  for (const index of state.active) {
+    if (active.includes(index)) continue;
+    const row = state.rows[index];
+    row.classList.remove('on');
+    for (const w of row.querySelectorAll('.heard,.now')) w.classList.remove('heard', 'now');
+  }
+  for (const index of active) state.rows[index].classList.add('on');
+  state.active = active;
+  const i = active.at(-1) ?? -1, el = state.rows[i];
   if (!el) return;
   // Highlighter: words fill in as they are heard — exact with word timings, proportional otherwise.
   const s = doc.segments[i], wordEls = el.querySelectorAll(prefs.reader.layout === 'target' ? '.tr .w' : '.src .w'), timed = el.querySelectorAll('.src .w[data-s]');
@@ -194,7 +269,7 @@ function tick(m) {
   wordEls.forEach((w, n) => w.classList.toggle('heard', n < heard));
   if (i !== lastSeg) {
     lastSeg = i;
-    if (ui.follow && prefs.reader.follow) el.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+    if (!state.query && ui.follow && prefs.reader.follow) el.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   }
 }
 
@@ -225,12 +300,13 @@ function markSavedWords() {
   const stamp = `${box.dataset.sig}|${wordsRevision()}`;
   if (stamp === marked && box.dataset.marked === stamp) return;
   const forms = savedForms(unknown(doc.language) ? prefs.source : doc.language);
-  for (const w of box.querySelectorAll('.w[data-side="src"]')) w.classList.toggle('saved', forms.size > 0 && forms.has(w.textContent.toLocaleLowerCase()));
+  const selector = forms.size ? '.w[data-side="src"]' : '.w.saved';
+  for (const w of box.querySelectorAll(selector)) w.classList.toggle('saved', forms.size > 0 && forms.has(w.textContent.toLocaleLowerCase()));
   marked = box.dataset.marked = stamp;
 }
 
 function stopFollowing() {
-  if (!ui.follow) return;
+  if (!ui.follow || ui.search) return;
   ui.follow = false;
   window.dispatchEvent(new Event('podlingua:render'));
 }
@@ -334,8 +410,15 @@ function toggleLineLoop() {
   toast('Looping this line');
 }
 const shortcutsSheet = () => html`${closeBtn}<h2 class="sheet-title">${icon('info')}Keyboard shortcuts</h2>
-  <dl class="keys">${[['Space', 'Play or pause'], ['← →', 'Skip back or forward'], ['↑ ↓', 'Previous or next line'], ['R', 'Replay this line'], ['L', 'Pause after every line'], ['O', 'Loop this line'], ['T', 'Hide or show translations'], ['F', 'Find in transcript'], ['B', 'Bookmark this moment'], ['[ ]', 'Slower or faster'], ['?', 'This list']].map(([k, d]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${d}</dd></div>`)}</dl>`;
+  <dl class="keys">${[['Space', 'Play or pause'], ['← →', 'Skip back or forward'], ['↑ ↓', 'Previous or next line'], ['R', 'Replay this line'], ['L', 'Pause after every line'], ['O', 'Loop this line'], ['T', 'Hide or show translations'], ['F', 'Find in transcript'], ['Enter / Shift+Enter', 'Next / previous match'], ['Esc', 'Close search'], ['B', 'Bookmark this moment'], ['[ ]', 'Slower or faster'], ['?', 'This list']].map(([k, d]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${d}</dd></div>`)}</dl>`;
 document.addEventListener('keydown', e => {
+  if (e.target.id === 'reader-q' && !e.isComposing && !e.defaultPrevented) {
+    if (e.key === 'Escape') document.querySelector('.reader-top [data-act="reader-search"]').click();
+    else if (e.key === 'Enter') updateFind(e.shiftKey ? -1 : 1);
+    else return;
+    e.preventDefault();
+    return;
+  }
   if (!document.body.classList.contains('route-play') || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || document.querySelector('dialog[open]') || e.target.closest('input,textarea,select,[contenteditable]')) return;
   const doc = current()?.doc, key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const act = name => document.querySelector(`[data-act="${name}"]`)?.click();
@@ -397,7 +480,14 @@ const moreSheet = () => {
 
 on('click', {
   seek(el) { if (ui.lookup) ui.lookup.resume = false; study.line = study.heard = null; seek(Number(el.dataset.at)); if (media.paused && media.currentSrc) media.play().catch(() => {}); ui.follow = true; lastSeg = -1; if (el.dataset.close) closeSheet(); },
-  'reader-search': () => { ui.search = !ui.search; if (!ui.search) ui.q = ''; window.dispatchEvent(new Event('podlingua:render')); requestAnimationFrame(() => document.querySelector('#reader-q')?.focus()); },
+  'reader-search': () => {
+    ui.search = !ui.search;
+    if (!ui.search) ui.q = '';
+    window.dispatchEvent(new Event('podlingua:render'));
+    requestAnimationFrame(() => document.querySelector(ui.search ? '#reader-q' : '.reader-top [data-act="reader-search"]')?.focus());
+  },
+  'find-prev': () => updateFind(-1),
+  'find-next': () => updateFind(1),
   'reader-follow': () => { ui.follow = true; lastSeg = -1; window.dispatchEvent(new Event('podlingua:render')); tick(media); },
   'reader-options': () => openSheet(optionsSheet),
   'reader-more': () => openSheet(moreSheet),
@@ -437,7 +527,7 @@ on('click', {
 });
 on('input', {
   scrub: el => { ui.scrubbing = true; seek(Number(el.value)); clearTimeout(ui.scrubTimer); ui.scrubTimer = setTimeout(() => { ui.scrubbing = false; }, 300); },
-  'reader-q': el => { ui.q = el.value; window.dispatchEvent(new Event('podlingua:render')); },
+  'reader-q': el => { ui.q = el.value; updateFind(); if (!ui.q.trim()) tick(media); },
   'reader-size': el => savePrefs({reader: {size: Number(el.value)}}),
 });
 on('change', {
@@ -451,7 +541,12 @@ on('change', {
 
 export default {
   render, tick, title: () => current()?.title || 'Player',
-  mounted() { tick(media); markSavedWords(); },
-  enter() { ui.follow = true; lastSeg = -1; study.line = study.heard = null; },
-  leave() { if (ui.lookup) { ui.lookup.resume = false; closeLookup(); } },
+  mounted() { mountTranscript(); tick(media); markSavedWords(); },
+  enter(mode, line) {
+    ui.jump = mode === 'line' ? Number(line) : null;
+    ui.follow = true;
+    lastSeg = -1;
+    study.line = study.heard = null;
+  },
+  leave() { ui.search = false; ui.q = ''; if (ui.lookup) { ui.lookup.resume = false; closeLookup(); } },
 };

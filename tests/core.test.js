@@ -41,3 +41,13 @@ test('publisher Podcasting 2.0 JSON preserves actual cue times and speaker text'
  const doc=parseTranscript(JSON.stringify({version:'1.0.0',segments:[{startTime:1.25,endTime:2.5,body:'Hello podcast.',speaker:'Host'}]}),'publisher.json');
  assert.deepEqual(doc.segments[0],{start:1.25,end:2.5,text:'Hello podcast.',speaker:'Host'});
 });
+
+test('active line index matches a full scan across overlaps, gaps, seeks and transcript replacements', () => {
+  const doc = {segments: Array.from({length: 2000}, (_, i) => ({start: i, end: i + (i % 17 === 0 ? 11 : i % 3)}))};
+  for (const t of [1999, 1, 2.5, 1000, 0, 2001, 10, 12, 17, 1997.5]) {
+    const expected = doc.segments.flatMap((s, i) => s.start <= t && t < s.end ? [i] : []);
+    assert.deepEqual(activeSegments(doc, t), expected);
+  }
+  doc.segments = doc.segments.map(s => ({...s, end: s.start}));
+  assert.deepEqual(activeSegments(doc, 0), []);
+});

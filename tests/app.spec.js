@@ -157,3 +157,24 @@ test('Sign in with OpenRouter fills the key through PKCE and returns to the same
   await page.locator('#sheet [data-act="process"][data-kind="asr"]').click();
   await expect(page.locator('[data-input="flow-key"][data-kind="translation"]')).toHaveValue('sk-or-v1-fixture');
 });
+
+test('library phrase search pages beyond 20 lines and resets for the next query', async ({page}) => {
+  await page.goto(app + '#/library/files');
+  const segments = Array.from({length: 23}, (_, i) => ({start: i, end: i + 1, text: 'Example sentence ' + i}));
+  await choose(page, () => page.locator('.toolbar [data-act="import-transcript"]').click(),
+    {name: 'lesson.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({segments}))});
+  await expect(page.locator('#transcript .seg')).toHaveCount(23);
+  await page.goto(app + '#/library/files');
+  const filter = page.getByLabel('Filter episodes or find a phrase in transcripts');
+  await filter.fill('sentence');
+  await expect(page.locator('.phrase')).toHaveCount(20);
+  await page.getByRole('button', {name: 'Show more matches'}).click();
+  await expect(page.locator('.phrase')).toHaveCount(23);
+  await expect(page.locator('.phrase').last()).toContainText('Example sentence 22');
+  await filter.fill('example');
+  await expect(page.locator('.phrase')).toHaveCount(20);
+  await page.getByRole('button', {name: 'Show more matches'}).click();
+  await page.locator('.phrase').last().click();
+  await expect(page.locator('.phrase-target')).toContainText('Example sentence 22');
+  await expect(page.locator('.phrase-target')).toBeInViewport();
+});

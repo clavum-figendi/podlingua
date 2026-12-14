@@ -14,8 +14,8 @@ const TABS = [
   ['shows', 'library', 'Shows'], ['new', 'inbox', 'New'], ['queue', 'queue', 'Queue'], ['saved', 'saved', 'Saved'],
   ['favorites', 'heart', 'Loved'], ['history', 'history', 'History'], ['files', 'folder', 'Files'], ['all', 'rows', 'All'],
 ];
-const PAGE = 40;
-const ui = {tab: 'shows', q: '', sort: 'newest', hidePlayed: false, selecting: false, selected: new Set(), limit: PAGE};
+const PAGE = 40, PHRASE_PAGE = 20;
+const ui = {tab: 'shows', q: '', sort: 'newest', hidePlayed: false, selecting: false, selected: new Set(), phraseLimit: PHRASE_PAGE, limit: PAGE};
 
 const byDate = (a, b) => (b.published || b.createdAt || 0) - (a.published || a.createdAt || 0);
 const sorters = {newest: byDate, oldest: (a, b) => -byDate(a, b), title: (a, b) => String(a.title).localeCompare(String(b.title)), duration: (a, b) => (a.duration || 0) - (b.duration || 0)};
@@ -28,10 +28,11 @@ function episodesFor(tab) {
       new: e => e.feedId && !e.played && !e.archived, saved: e => e.audio, favorites: e => e.favorite,
       history: e => e.playedAt || Number(e.position) > 0, files: e => !e.feedId, all: () => true,
     }[tab]);
-    list.sort(tab === 'history' ? (a, b) => (Number(b.playedAt) || 0) - (Number(a.playedAt) || 0) : sorters[ui.sort]);
   }
   const q = ui.q.trim().toLocaleLowerCase();
-  return list.filter(e => visible(e) && (!ui.hidePlayed || !e.played || tab === 'history') && (!q || `${e.title} ${store.feedById.get(e.feedId)?.title || ''}`.toLocaleLowerCase().includes(q)));
+  list = list.filter(e => visible(e) && (!ui.hidePlayed || !e.played || tab === 'history') && (!q || `${e.title} ${store.feedById.get(e.feedId)?.title || ''}`.toLocaleLowerCase().includes(q)));
+  if (tab !== 'queue') list.sort(tab === 'history' ? (a, b) => (Number(b.playedAt) || 0) - (Number(a.playedAt) || 0) : sorters[ui.sort]);
+  return list;
 }
 
 function toolbar(count) {
@@ -53,21 +54,25 @@ function toolbar(count) {
 
 /** Lines from any transcript that contain the filter text: tap one to hear it. */
 function phraseHits() {
-  const hits = searchTranscripts(store.episodes, ui.q, 20);
+  if (ui.selecting || ui.q.trim().length < 3) return '';
+  const episodes = store.episodes.filter(e => e.doc && visible(e) && (!ui.hidePlayed || !e.played || ui.tab === 'history'));
+  const hits = searchTranscripts(episodes, ui.q, ui.phraseLimit + 1);
+  const more = hits.length > ui.phraseLimit;
+  if (more) hits.pop();
   if (!hits.length) return '';
   const emphasise = (text, h, side) => h.side !== side ? text : html`${text.slice(0, h.at)}<mark>${text.slice(h.at, h.at + h.length)}</mark>${text.slice(h.at + h.length)}`;
   return html`<section class="phrases"><div class="section-head"><h2>${icon('quote')}In transcripts</h2></div>
-    ${hits.map(h => html`<button type="button" class="phrase" data-act="phrase-open" data-id="${h.id}" data-at="${h.start}">
+    ${hits.map(h => html`<button type="button" class="phrase" data-act="phrase-open" data-id="${h.id}" data-line="${h.line}" data-at="${h.start}">
       <span class="phrase-text">${emphasise(h.text, h, 'text')}</span>
       ${h.translation ? html`<span class="phrase-tr">${emphasise(h.translation, h, 'translation')}</span>` : ''}
-      <span class="phrase-meta">${icon('play')}${clock(h.start)} · ${h.title}</span>
+      <span class="phrase-meta">${icon(store.byId.get(h.id)?.audio || store.byId.get(h.id)?.audioUrl ? 'play' : 'quote')}${clock(h.start)} · ${h.title}</span>
     </button>`)}
-    ${hits.length === 20 ? html`<p class="fineprint">Showing the first 20 lines. Type more to narrow it down.</p>` : ''}</section>`;
+    ${more ? html`<button type="button" class="btn ghost wide" data-act="phrases-more">${icon('down')}Show more matches</button>` : ''}</section>`;
 }
 
 function render(tab = ui.tab) {
   if (!TABS.some(([id]) => id === tab)) tab = 'shows';
-  if (tab !== ui.tab) Object.assign(ui, {tab, selecting: false, limit: PAGE, q: ''}), ui.selected.clear();
+  if (tab !== ui.tab) Object.assign(ui, {tab, selecting: false, phraseLimit: PHRASE_PAGE, limit: PAGE, q: ''}), ui.selected.clear();
   const tabBar = html`<nav class="tabs" aria-label="Library sections">${TABS.map(([id, glyph, label]) => html`<a href="#/library/${id}" class="tab ${tab === id ? 'on' : ''}" ${tab === id ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}${id === 'queue' && store.state.queue.length ? html` <b>${store.state.queue.length}</b>` : ''}</span></a>`)}</nav>`;
   const head = html`<header class="page-head"><h1>Library</h1><div class="head-tools">${iconBtn('stats', 'Listening stats', 'go', {to: 'stats'})}${iconBtn('more', 'Library tools', 'lib-tools')}</div></header>`;
   if (tab === 'shows') {
@@ -122,6 +127,7 @@ async function importFiles(files) {
 
 on('click', {
   'lib-tools': () => openSheet(renderTools),
+  'phrases-more': () => { ui.phraseLimit += PHRASE_PAGE; window.dispatchEvent(new Event('podlingua:render')); },
   'lib-more': () => { ui.limit += PAGE * 2; window.dispatchEvent(new Event('podlingua:render')); },
   'lib-hide-played': () => { ui.hidePlayed = !ui.hidePlayed; window.dispatchEvent(new Event('podlingua:render')); },
   'select-mode': () => { ui.selecting = !ui.selecting; ui.selected.clear(); window.dispatchEvent(new Event('podlingua:render')); },
@@ -132,7 +138,12 @@ on('click', {
   'import-audio': async () => importFiles(await pickFiles({accept: 'audio/*,video/*,.mp3,.m4a,.m4b,.ogg,.opus,.wav,.flac', multiple: true})),
   'import-folder': async () => importFiles(await pickFiles({multiple: true, directory: true})),
   'import-transcript': async () => { const [file] = await pickFiles({accept: '.json,.srt,.vtt'}); if (!file) return; const saved = await library.importTranscript(file); closeSheet(); toast('Transcript imported'); await load(saved.id); go('play'); },
-  async 'phrase-open'(el) { await load(el.dataset.id, {at: Number(el.dataset.at), play: true}); go('play'); },
+  async 'phrase-open'(el) {
+    const e = store.byId.get(el.dataset.id);
+    if (!e) return;
+    await load(e.id, {at: Number(el.dataset.at), play: true});
+    go(e.audio || e.audioUrl ? 'play' : 'play/line/' + el.dataset.line);
+  },
   'batch-transcribe': () => batch('asr'),
   'batch-translate': () => batch('translation'),
   'opml-import': async () => { const [file] = await pickFiles({accept: '.opml,.xml'}); if (!file) return; closeSheet(); toast('Importing subscriptions…'); const {count, errors} = await library.importOPML(file); toast(`${count} shows added${errors.length ? `, ${errors.length} failed` : ''}`, {error: !!errors.length && !count}); },
@@ -149,7 +160,7 @@ on('click', {
     window.dispatchEvent(new Event('podlingua:render'));
   },
 });
-on('input', {'lib-q': el => { ui.q = el.value; ui.limit = PAGE; window.dispatchEvent(new Event('podlingua:render')); }});
+on('input', {'lib-q': el => { ui.q = el.value; ui.limit = PAGE; ui.phraseLimit = PHRASE_PAGE; window.dispatchEvent(new Event('podlingua:render')); }});
 on('change', {
   'lib-sort': el => { ui.sort = el.value; window.dispatchEvent(new Event('podlingua:render')); },
   select: el => { el.checked ? ui.selected.add(el.dataset.id) : ui.selected.delete(el.dataset.id); window.dispatchEvent(new Event('podlingua:render')); },
